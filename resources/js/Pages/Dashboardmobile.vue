@@ -546,10 +546,10 @@ WHATSAPP
 function generateWA(bill) {
   let s = bill.student
 
-  if (!s?.phone) {
-    alert('Nomor HP belum ada')
-    return '#'
-  }
+  //if (!s?.phone) {
+    //alert('Nomor HP belum ada')
+    //return '#'
+ // }
 
   let total = 0
 

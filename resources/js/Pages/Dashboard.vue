@@ -3,6 +3,8 @@ import { ref, computed, watch } from 'vue'
 import { router } from '@inertiajs/vue3'
 import axios from 'axios'
 import AppLayout from '@/Layouts/AppLayout.vue'
+import { usePage } from '@inertiajs/vue3'
+
 
 
 const props = defineProps({
@@ -47,11 +49,32 @@ function logout() {
   router.post('/logout')
 }
 
+// async function excludeBill(bill) {
+//   if (!confirm(`Hapus ${bill?.student?.name || 'siswa'} dari tabel tagihan bulan ini?`)) return
+
+//   try {
+//     await axios.delete(`/bills/${bill.id}`)
+//     applyFilter()
+//   } catch (e) {
+//     alert(e.response?.data?.message || 'Gagal hapus dari tabel tagihan')
+//   }
+// }
 async function excludeBill(bill) {
   if (!confirm(`Hapus ${bill?.student?.name || 'siswa'} dari tabel tagihan bulan ini?`)) return
 
   try {
-    await axios.delete(`/bills/${bill.id}`)
+    // Jika bill.id ada, gunakan ID. Jika null, kirim parameter query student_id, month, year
+    if (bill.id) {
+      await axios.delete(`/bills/${bill.id}`)
+    } else {
+      const studentId = bill.student_id || bill.student?.id
+      const month = bill.month || props.filter?.month
+      const year = bill.year || props.filter?.year
+
+      await axios.delete(`/bills/exclude-virtual`, {
+        data: { student_id: studentId, month, year }
+      })
+    }
     applyFilter()
   } catch (e) {
     alert(e.response?.data?.message || 'Gagal hapus dari tabel tagihan')
@@ -351,25 +374,32 @@ PAYMENT
 // }
 
 function openPay(bill) {
+    if (isBillLunas(bill)) {
+        alert('Tagihan ini sudah lunas')
+        return
+    }
 
-  if (isBillLunas(bill)) {
-    alert('Tagihan ini sudah lunas')
-    return
-  }
+    // Pastikan properti penting seperti student_id, month, dan year ikut ter-set dengan aman
+    selectedBill.value = {
+        ...bill,
+        id: bill.id || null,
+        student_id: bill.student_id || bill.student?.id,
+        month: bill.month || props.filter?.month,
+        year: bill.year || props.filter?.year,
+    }
 
-  selectedBill.value = bill
-  showPay.value = true
+    showPay.value = true
 
-  paymentDate.value = new Date().toISOString().slice(0, 10)
-  paymentMethod.value = props.paymentMethods?.[0]?.id ?? null
-  paymentNote.value = ''
+    paymentDate.value = new Date().toISOString().slice(0, 10)
+    paymentMethod.value = props.paymentMethods?.[0]?.id ?? null
+    paymentNote.value = ''
 
-  if (!selectedBill.value?.items) return
+    if (!selectedBill.value?.items) return
 
-  selectedBill.value.items.forEach(i => {
-    i.checked = false
-    i.pay_amount = 0
-  })
+    selectedBill.value.items.forEach(i => {
+        i.checked = false
+        i.pay_amount = 0
+    })
 }
 
 const totalBayar = computed(() => {
@@ -389,118 +419,79 @@ const totalBayar = computed(() => {
 
 })
 
-// async function submitBayar() {
 
-//   try {
 
-//     const items =
-//       selectedBill.value.items
-//         .filter(i =>
-//           i.checked &&
-//           i.pay_amount > 0
-//         )
-//         .map(i => ({
-//           id: i.id,
-//           amount: i.pay_amount
-//         }))
 
-//     if (!items.length) {
-
-//       alert('Minimal pilih pembayaran')
-
-//       return
-
-//     }
-
-//     const payload = {
-
-//       bill_id:
-//         selectedBill.value.id,
-
-//       payment_date:
-//         paymentDate.value,
-
-//       payment_method:
-//         paymentMethod.value,
-
-//       note:
-//         paymentNote.value,
-
-//       items
-
-//     }
-
-//     const res =
-//       await axios.post(
-//         '/payments',
-//         payload
-//       )
-
-//     alert(res.data.message)
-
-//     router.reload({
-//       only: ['bills']
-//     })
-
-//     showPay.value = false
-
-//   }
-
-//   catch (e) {
-
-//     alert(
-//       e.response?.data?.message ||
-//       'Gagal simpan'
-//     )
-
-//   }
-
-// }ini OKE
 async function submitBayar() {
   try {
+    // Pastikan selectedBill ada
+    if (!selectedBill.value) {
+      alert('Pilih tagihan terlebih dahulu');
+      return;
+    }
+
     const items = selectedBill.value.items
-      .filter(i => i.checked && i.pay_amount > 0)
+      .filter(i => (i.checked || i.pay_amount > 0) && i.pay_amount > 0)
       .map(i => ({
-        id: i.id,
+        id: i.id || null,                  // Jika null, backend akan handle via product_id
+        product_id: i.product_id,          // Wajib dikirim agar backend tahu produk apa
         amount: i.pay_amount
-      }))
+      }));
 
     if (!items.length) {
-      alert('Minimal pilih pembayaran')
-      return
+      alert('Minimal pilih pembayaran');
+      return;
     }
 
     if (!paymentMethod.value) {
-      alert('Pilih metode pembayaran')
-      return
+      alert('Pilih metode pembayaran');
+      return;
+    }
+
+    // Pastikan student_id, month, dan year terbawa dengan benar
+    const studentId = selectedBill.value.student_id || selectedBill.value.student?.id;
+    const month = selectedBill.value.month || props.filter?.month;
+    const year = selectedBill.value.year || props.filter?.year;
+
+    if (!studentId || !month || !year) {
+      alert('Data siswa atau periode bulan/tahun tidak valid.');
+      return;
     }
 
     const payload = {
-      bill_id: selectedBill.value.id,
+      bill_id: selectedBill.value.id || null, // Bisa null jika belum ada di DB
+      student_id: studentId,                  // Wajib dikirim agar backend bisa firstOrCreate
+      month: month,                           // Wajib dikirim
+      year: year,                             // Wajib dikirim
       payment_date: paymentDate.value,
       payment_method_id: paymentMethod.value,
       note: paymentNote.value,
       items
-    }
+    };
 
-    const res = await axios.post('/payments', payload)
+    const res = await axios.post('/payments', payload);
 
-    alert(res.data.message)
+    alert(res.data.message);
+    showPay.value = false;
 
-    showPay.value = false
-
-    router.reload({
-      only: ['bills']
-    })
+    router.visit(window.location.pathname, {
+    data: {
+        month: props.filter?.month,
+        year: props.filter?.year,
+        q: props.filter?.q,
+        status: props.filter?.status
+    },
+    preserveState: false, // Set false agar data props terbaru di-reload dari server
+    preserveScroll: true
+});
   } catch (e) {
     alert(
       e.response?.data?.message ||
       e.response?.data?.error ||
       'Gagal simpan'
-    )
+    );
   }
 }
-
 /* =========================
 STUDENT
 ========================= */
@@ -673,10 +664,10 @@ function generateWA(bill) {
 
 let s = bill.student
 
-if (!s?.phone) {
-  alert('Nomor HP belum ada')
-  return '#'
-}
+//if (!s?.phone) {
+  //alert('Nomor HP belum ada')
+  //return '#'
+//}
 
 let total = 0
 
@@ -816,6 +807,24 @@ async function openStudentBillsModal(studentId) {
     )
   }
 }
+const modalFilterMonth = ref('') // String kosong berarti "Semua Bulan"
+const modalFilterYear = ref(new Date().getFullYear().toString()) // Default tahun sekarang, atau '' untuk semua
+
+
+
+// Data pembantu pilihan tahun (opsional, sesuaikan rentangnya)
+const availableYears = ['2024', '2025', '2026', '2027']
+
+// 💡 Computed property untuk memfilter data tagihan secara realtime di Vue
+const filteredBills = computed(() => {
+  if (!studentBillsData.value?.bills) return []
+
+  return studentBillsData.value.bills.filter(bill => {
+    const matchMonth = modalFilterMonth.value === '' || bill.month === parseInt(modalFilterMonth.value)
+    const matchYear = modalFilterYear.value === '' || bill.year === parseInt(modalFilterYear.value)
+    return matchMonth && matchYear
+  })
+})
 /* End Multi Payment */
 
 /* Blok Modal Bayar */
@@ -860,6 +869,14 @@ const uniqueBills = computed(() => {
 
   return Array.from(map.values())
 })
+
+
+
+
+
+
+
+
 
 </script>
 
@@ -1073,6 +1090,9 @@ class="border px-3 py-2 rounded min-w-28">
   <option value="lunas">Lunas</option>
 </select>
 
+
+
+
 </div>
 
 <!-- TABLE -->
@@ -1110,6 +1130,9 @@ PIC
 
 <th class="p-3">
 Status
+</th>
+<th class="p-3">
+Note
 </th>
 
 <th class="p-3">
@@ -1182,6 +1205,14 @@ Aksi
         {{ getStatus(bill) }}
       </button>
     </td>
+    <td class="p-3">
+    <!-- Gunakan optional chaining pada payment?.note dan pastikan melooping dengan aman -->
+    <template v-for="payment in (bill.payments || [])" :key="payment.id">
+        <div v-if="payment?.note" class="text-xs text-gray-500 italic mt-1">
+           "{{ payment.note }}"
+        </div>
+    </template>
+</td>
 
     <td class="p-3 flex gap-2">
       <button
@@ -1397,23 +1428,46 @@ class="border p-2 rounded"
   v-if="showStudentBillsModal"
   class="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
 >
-  <div class="bg-white p-4 rounded-xl w-full max-w-3xl max-h-[85vh] overflow-y-auto">
+  <div class="bg-white p-6 rounded-xl w-full max-w-3xl max-h-[85vh] overflow-y-auto shadow-xl">
     <h2 class="font-bold text-lg mb-3">
-      Rincian Tagihan —
-      {{ studentBillsData.student?.name }}
+      Rincian Tagihan — {{ studentBillsData.student?.name }}
     </h2>
 
+    <!-- 💡 BLOK FILTER BULAN & TAHUN BARU -->
+    <div class="grid grid-cols-2 gap-3 p-3 bg-gray-50 rounded-lg mb-4">
+      <div>
+        <label class="block text-xs font-medium text-gray-500 mb-1">Filter Bulan</label>
+        <select v-model="modalFilterMonth" class="w-full border border-gray-300 rounded-lg p-2 text-sm bg-white">
+          <option value="">Semua Bulan</option>
+          <option v-for="(name, index) in monthNames" :key="index" :value="index + 1">
+            {{ name }}
+          </option>
+        </select>
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-gray-500 mb-1">Filter Tahun</label>
+        <select v-model="modalFilterYear" class="w-full border border-gray-300 rounded-lg p-2 text-sm bg-white">
+          <option value="">Semua Tahun</option>
+          <option v-for="year in availableYears" :key="year" :value="year">
+            {{ year }}
+          </option>
+        </select>
+      </div>
+    </div>
+
+    <!-- AREA DAFTAR KARTU TAGIHAN -->
     <div class="space-y-4">
+
+      <!-- 💡 UBAH v-for dari 'studentBillsData.bills' menjadi 'filteredBills' -->
       <div
-        v-for="bill in studentBillsData.bills"
+        v-for="bill in filteredBills"
         :key="bill.id"
-        class="border rounded-lg p-3"
+        class="border rounded-lg p-3 bg-white"
       >
         <div class="flex justify-between items-center mb-2">
           <div class="font-semibold">
             {{ monthNames[bill.month - 1] }} {{ bill.year }}
           </div>
-
           <div
             :class="{
               'text-green-600': getStatus(bill) === 'Lunas',
@@ -1426,23 +1480,13 @@ class="border p-2 rounded"
           </div>
         </div>
 
+        <!-- Detail item tagihan -->
         <div class="space-y-1 text-sm">
-          <div
-            v-for="item in bill.items"
-            :key="item.id"
-            class="flex justify-between"
-          >
+          <div v-for="item in bill.items" :key="item.id" class="flex justify-between">
             <div>{{ item.product?.name }}</div>
             <div>
               {{ formatRupiah(item.subtotal) }}
-              <span
-                class="ml-2"
-                :class="{
-                  'text-green-600': remaining(item) <= 0,
-                  'text-yellow-600': item.paid_amount > 0 && remaining(item) > 0,
-                  'text-red-600': item.paid_amount <= 0
-                }"
-              >
+              <span class="ml-2" :class="{'text-green-600': remaining(item) <= 0, 'text-yellow-600': item.paid_amount > 0 && remaining(item) > 0, 'text-red-600': item.paid_amount <= 0}">
                 (sisa {{ formatRupiah(remaining(item)) }})
               </span>
             </div>
@@ -1453,30 +1497,47 @@ class="border p-2 rounded"
           <div>Total</div>
           <div class="font-medium">{{ formatRupiah(bill.total_amount) }}</div>
         </div>
-
         <div class="text-sm flex justify-between">
           <div>Dibayar</div>
           <div class="font-medium text-green-600">{{ formatRupiah(bill.total_paid) }}</div>
         </div>
-
         <div class="text-sm flex justify-between">
           <div>Tunggakan</div>
           <div class="font-medium text-red-600">
             {{ formatRupiah((bill.total_amount || 0) - (bill.total_paid || 0)) }}
           </div>
         </div>
+
+        <!-- Jika ingin menampilkan catatan dari setiap riwayat pembayaran -->
+<div v-for="payment in (bill.payments || [])" :key="payment.id" class="text-sm flex justify-between">
+    <div>Catatan ({{ payment.payment_date }})</div>
+    <div class="font-medium text-gray-700">
+        {{ payment.note || '-' }}
+    </div>
+</div>
+
       </div>
+
+      <!-- 💡 NOTIFIKASI KOSONG JIKA FILTER TIDAK MENEMUKAN DATA -->
+      <div v-if="filteredBills.length === 0" class="text-center py-8 text-gray-400 text-sm">
+        Tidak ada data tagihan pada periode bulan/tahun yang dipilih.
+      </div>
+
     </div>
 
-    <button
-      type="button"
-      @click="showStudentBillsModal = false"
-      class="mt-4 text-sm text-gray-500"
-    >
-      Tutup
-    </button>
+    <!-- Tombol Tutup -->
+    <div class="flex justify-end mt-4">
+      <button
+        type="button"
+        @click="showStudentBillsModal = false"
+        class="px-4 py-2 bg-gray-100 hover:bg-gray-200 text-gray-700 rounded-lg text-sm font-medium transition"
+      >
+        Tutup Halaman
+      </button>
+    </div>
   </div>
 </div>
+
 <!-- END Modal Multi Payment-->
 
 

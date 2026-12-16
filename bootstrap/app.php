@@ -17,6 +17,10 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
 
         //
+
+        $middleware->validateCsrfTokens(except: [
+            'api/automation/update-status',
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         //

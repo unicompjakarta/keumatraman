@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Branch;
 use App\Models\MonthlyFinancialReport;
 use App\Models\MonthlyFinancialReportItem;
+use App\Models\Pengajuan;
+use App\Models\Pengeluaran;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -41,36 +43,34 @@ class MonthlyFinancialReportController extends Controller
         $proposals = collect();
 
         if ($branchId) {
-            $report = MonthlyFinancialReport::with([
-                'branch',
-                'items' => fn ($q) => $q->orderByRaw('COALESCE(sort_order, 999999), id'),
-            ])
+            $report = MonthlyFinancialReport::with('branch')
                 ->where('branch_id', $branchId)
                 ->where('month', $month)
                 ->where('year', $year)
                 ->first();
 
-            // Sementara global, karena students/pics belum punya branch_id
-            $employeeTotal = DB::table('students')->count();
-
-            $employeeContributorTotal = DB::table('bills')
+            $activeBillsQuery = fn () => DB::table('bills')
                 ->join('students', 'students.id', '=', 'bills.student_id')
-                ->join('bill_items', 'bill_items.bill_id', '=', 'bills.id')
-                ->join('products', 'products.id', '=', 'bill_items.product_id')
                 ->where('bills.month', $month)
                 ->where('bills.year', $year)
-                ->where('bills.is_excluded', false)
+                ->where('bills.is_excluded', 0)
+                ->where('students.is_active', 1);
+
+            $employeeTotal = $activeBillsQuery()->count('bills.id');
+
+            $employeeContributorTotal = $activeBillsQuery()
+                //->join('students', 'students.id', '=', 'bills.student_id')
+
+                ->join('bill_items', 'bill_items.bill_id', '=', 'bills.id')
+                ->join('products', 'products.id', '=', 'bill_items.product_id')
                 ->whereRaw('LOWER(products.name) = ?', ['infak'])
                 ->where('bill_items.paid_amount', '>', 0)
                 ->distinct()
                 ->count('students.id');
 
-            $infakRows = DB::table('bills')
+            $infakRows = $activeBillsQuery()
                 ->join('bill_items', 'bill_items.bill_id', '=', 'bills.id')
                 ->join('products', 'products.id', '=', 'bill_items.product_id')
-                ->where('bills.month', $month)
-                ->where('bills.year', $year)
-                ->where('bills.is_excluded', false)
                 ->whereRaw('LOWER(products.name) = ?', ['infak'])
                 ->select(
                     DB::raw('COALESCE(bill_items.subtotal, 0) as subtotal'),
@@ -121,15 +121,19 @@ class MonthlyFinancialReportController extends Controller
                 'notes' => $report?->notes,
             ];
 
-            // Pengeluaran should follow selected month/year
-            $expenses = collect($report?->items ?? [])
-                ->where('type', 'expense')
-                ->values();
+            $expenses = Pengeluaran::query()
+                ->whereMonth('tanggal', $month)
+                ->whereYear('tanggal', $year)
+                ->orderBy('tanggal')
+                ->orderBy('id')
+                ->get();
 
-            $proposals = collect($report?->items ?? [])
-                ->where('type', 'proposal')
-                ->sortByDesc(fn ($item) => sprintf('%04d-%02d', (int) $item->target_year, (int) $item->target_month))
-                ->values();
+            $proposals = Pengajuan::query()
+                ->orderByDesc('tanggal')
+                ->orderByDesc('id')
+                ->get();
+
+            $summary['expense_total'] = (float) $expenses->sum(fn ($item) => (float) $item->jumlah);
         }
 
         return Inertia::render('MonthlyFinancialReports/Index', [
@@ -361,24 +365,23 @@ class MonthlyFinancialReportController extends Controller
         $pengajuanList = collect();
 
         if ($branchId) {
-            $report = MonthlyFinancialReport::with([
-                'branch',
-                'items' => fn ($q) => $q->orderByRaw('COALESCE(sort_order, 999999), id'),
-            ])
+            $report = MonthlyFinancialReport::with('branch')
                 ->where('branch_id', $branchId)
                 ->where('month', $month)
                 ->where('year', $year)
                 ->first();
 
-            // Pengeluaran should follow selected month/year
-            $pengeluaranList = collect($report?->items ?? [])
-                ->where('type', 'expense')
-                ->values();
+            $pengeluaranList = Pengeluaran::query()
+                ->whereMonth('tanggal', $month)
+                ->whereYear('tanggal', $year)
+                ->orderByDesc('tanggal')
+                ->orderByDesc('id')
+                ->get();
 
-            $pengajuanList = collect($report?->items ?? [])
-                ->where('type', 'proposal')
-                ->sortByDesc(fn ($item) => sprintf('%04d-%02d', (int) $item->target_year, (int) $item->target_month))
-                ->values();
+            $pengajuanList = Pengajuan::query()
+                ->orderByDesc('tanggal')
+                ->orderByDesc('id')
+                ->get();
         }
 
         return Inertia::render('Pengeluaran/Index', [
@@ -408,42 +411,29 @@ class MonthlyFinancialReportController extends Controller
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
             'month' => ['required', 'integer', 'between:1,12'],
             'year' => ['required', 'integer', 'min:2000'],
-            'entry_date' => ['required', 'date'],
-            'category' => ['nullable', 'string', 'max:255'],
-            'description' => ['required', 'string'],
-            'amount' => ['required'],
-            'sort_order' => ['nullable', 'integer', 'min:0'],
+            'tanggal' => ['required', 'date'],
+            'kategori' => ['required', 'string', 'max:255'],
+            'keterangan' => ['required', 'string'],
+            'jumlah' => ['required'],
         ]);
 
-        $amount = $this->normalizeIdrAmount($validated['amount'] ?? null);
-        if ($amount < 0) {
-            abort(422, 'amount minimal 0');
+        $jumlah = $this->normalizeIdrAmount($validated['jumlah'] ?? null);
+        if ($jumlah < 0) {
+            abort(422, 'jumlah minimal 0');
         }
 
-        $report = $this->findOrCreateReport(
-            (int) $validated['branch_id'],
-            (int) $validated['month'],
-            (int) $validated['year']
-        );
-
-        MonthlyFinancialReportItem::create([
-            'monthly_financial_report_id' => $report->id,
-            'type' => 'expense',
-            'entry_date' => $validated['entry_date'],
-            'target_month' => null,
-            'target_year' => null,
-            'category' => $validated['category'] ?? null,
-            'description' => $validated['description'],
-            'amount' => $amount,
-            'sort_order' => $validated['sort_order'] ?? null,
+        Pengeluaran::create([
+            'tanggal' => $validated['tanggal'],
+            'kategori' => $validated['kategori'],
+            'keterangan' => $validated['keterangan'],
+            'jumlah' => $jumlah,
         ]);
 
-        $report->recalculateClosingBalance();
-
         return redirect()->route('pengeluaran.index', [
-            'branch_id' => $report->branch_id,
-            'month' => $report->month,
-            'year' => $report->year,
+
+            'branch_id' => (int) $validated['branch_id'],
+            'month' => (int) $validated['month'],
+            'year' => (int) $validated['year'],
         ])->with('success', 'Pengeluaran berhasil ditambahkan.');
     }
 
@@ -453,41 +443,29 @@ class MonthlyFinancialReportController extends Controller
             'branch_id' => ['required', 'integer', 'exists:branches,id'],
             'month' => ['required', 'integer', 'between:1,12'],
             'year' => ['required', 'integer', 'min:2000'],
-            'target_month' => ['required', 'integer', 'between:1,12'],
-            'target_year' => ['required', 'integer', 'min:2000'],
-            'category' => ['nullable', 'string', 'max:255'],
-            'description' => ['required', 'string'],
-            'amount' => ['required'],
-            'sort_order' => ['nullable', 'integer', 'min:0'],
+            'tanggal' => ['required', 'date'],
+            'keperluan' => ['required', 'string'],
+            'keterangan' => ['nullable', 'string'],
+            'jumlah' => ['required'],
         ]);
 
-        $amount = $this->normalizeIdrAmount($validated['amount'] ?? null);
-        if ($amount < 0) {
-            abort(422, 'amount minimal 0');
+        $jumlah = $this->normalizeIdrAmount($validated['jumlah'] ?? null);
+        if ($jumlah < 0) {
+            abort(422, 'jumlah minimal 0');
         }
 
-        $report = $this->findOrCreateReport(
-            (int) $validated['branch_id'],
-            (int) $validated['month'],
-            (int) $validated['year']
-        );
-
-        MonthlyFinancialReportItem::create([
-            'monthly_financial_report_id' => $report->id,
-            'type' => 'proposal',
-            'entry_date' => null,
-            'target_month' => (int) $validated['target_month'],
-            'target_year' => (int) $validated['target_year'],
-            'category' => $validated['category'] ?? null,
-            'description' => $validated['description'],
-            'amount' => $amount,
-            'sort_order' => $validated['sort_order'] ?? null,
+        Pengajuan::create([
+            'tanggal' => $validated['tanggal'],
+            'keperluan' => $validated['keperluan'],
+            'keterangan' => $validated['keterangan'] ?? null,
+            'jumlah' => $jumlah,
+            'status' => 'Menunggu',
         ]);
 
         return redirect()->route('pengeluaran.index', [
-            'branch_id' => $report->branch_id,
-            'month' => $report->month,
-            'year' => $report->year,
+            'branch_id' => (int) $validated['branch_id'],
+            'month' => (int) $validated['month'],
+            'year' => (int) $validated['year'],
         ])->with('success', 'Pengajuan berhasil ditambahkan.');
     }
 
@@ -527,6 +505,7 @@ class MonthlyFinancialReportController extends Controller
             ]
         );
 
+        $this->generateReportSnapshot($report);
         $report->recalculateClosingBalance();
 
         return redirect()->route('financial-reports.show', [
@@ -543,25 +522,29 @@ class MonthlyFinancialReportController extends Controller
 
     public function destroyItem(MonthlyFinancialReportItem $item)
     {
-        $report = MonthlyFinancialReport::query()->find($item->monthly_financial_report_id);
-
-        $branchId = $report?->branch_id;
-        $month = $report?->month;
-        $year = $report?->year;
-
         $item->delete();
 
-        if ($report) {
-            $report->recalculateClosingBalance();
-        }
+        return redirect()
+            ->back()
+            ->with('success', 'Data berhasil dihapus.');
+    }
 
-        if ($branchId && $month && $year) {
-            return redirect()
-                ->back()
-                ->with('success', 'Data berhasil dihapus.');
-        }
+    public function destroyPengeluaran(Pengeluaran $pengeluaran)
+    {
+        $pengeluaran->delete();
 
-        return redirect()->back()->with('success', 'Data berhasil dihapus.');
+        return redirect()
+            ->back()
+            ->with('success', 'Pengeluaran berhasil dihapus.');
+    }
+
+    public function destroyPengajuan(Pengajuan $pengajuan)
+    {
+        $pengajuan->delete();
+
+        return redirect()
+            ->back()
+            ->with('success', 'Pengajuan berhasil dihapus.');
     }
 
     private function findOrCreateReport(int $branchId, int $month, int $year): MonthlyFinancialReport
@@ -603,6 +586,51 @@ class MonthlyFinancialReportController extends Controller
         $report->save();
 
         return $report;
+    }
+
+    private function generateReportSnapshot(MonthlyFinancialReport $report): void
+    {
+        $report->items()->delete();
+
+        $expenses = Pengeluaran::query()
+            ->whereMonth('tanggal', $report->month)
+            ->whereYear('tanggal', $report->year)
+            ->orderBy('tanggal')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($expenses as $expense) {
+            MonthlyFinancialReportItem::create([
+                'monthly_financial_report_id' => $report->id,
+                'type' => 'expense',
+                'entry_date' => $expense->tanggal,
+                'target_month' => null,
+                'target_year' => null,
+                'category' => $expense->kategori,
+                'description' => $expense->keterangan,
+                'amount' => $expense->jumlah,
+            ]);
+        }
+
+        $proposals = Pengajuan::query()
+            ->orderBy('tanggal')
+            ->orderBy('id')
+            ->get();
+
+        foreach ($proposals as $proposal) {
+            $tanggal = Carbon::parse($proposal->tanggal);
+
+            MonthlyFinancialReportItem::create([
+                'monthly_financial_report_id' => $report->id,
+                'type' => 'proposal',
+                'entry_date' => $proposal->tanggal,
+                'target_month' => $tanggal->month,
+                'target_year' => $tanggal->year,
+                'category' => null,
+                'description' => $proposal->keperluan,
+                'amount' => $proposal->jumlah,
+            ]);
+        }
     }
 
     private function normalizeIdrAmount(mixed $value): float

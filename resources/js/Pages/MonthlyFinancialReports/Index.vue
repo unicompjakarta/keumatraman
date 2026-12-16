@@ -28,15 +28,13 @@ const monthOptions = [
 ]
 
 // Source of truth for tables (reactive on Inertia prop updates)
-const expenseItems = computed(() =>
-  (props.expenses?.length ? props.expenses : (props.report?.items ?? []).filter(i => i.type === 'expense')) ?? []
-)
+const expenseItems = computed(() => props.expenses ?? [])
 
-const proposalItems = computed(() => {
-  const fromReport = (props.report?.items ?? []).filter(i => i.type === 'proposal')
-  if (fromReport.length) return fromReport
-  return props.proposals ?? []
-})
+const proposalItems = computed(() => props.proposals ?? [])
+
+const expenseTotal = computed(() =>
+  Number(props.summary?.expense_total ?? 0)
+)
 
 const headerForm = useForm({
   branch_id: props.filters.branch_id ?? '',
@@ -101,11 +99,33 @@ function formatDate(value) {
 })
 }
 
-function deleteReportItem(item) {
-  if (!item?.id) return
-  if (!confirm('Hapus data ini?')) return
+function formatPeriod(value) {
+  if (!value) return "-"
 
-  router.delete(route('financial-reports.items.destroy', item.id), {
+  const date = new Date(value)
+
+  if (Number.isNaN(date.getTime())) return value
+
+  return date.toLocaleDateString("id-ID", {
+    month: "long",
+    year: "numeric",
+  })
+}
+
+function deletePengeluaran(item) {
+  if (!item?.id) return
+  if (!confirm('Hapus pengeluaran ini?')) return
+
+  router.delete(route('pengeluaran.destroy', item.id), {
+    preserveScroll: true,
+  })
+}
+
+function deletePengajuan(item) {
+  if (!item?.id) return
+  if (!confirm('Hapus pengajuan ini?')) return
+
+  router.delete(route('pengajuan.destroy', item.id), {
     preserveScroll: true,
   })
 }
@@ -175,7 +195,7 @@ function deleteReportItem(item) {
           <div>
             <label class="block text-sm mb-1">Saldo Cabang Bulan Ini (otomatis)</label>
             <input
-              :value="Number(headerForm.opening_balance || 0) + Number(headerForm.central_fund_received || 0) - Number(report?.expense_total || 0)"
+              :value="Number(headerForm.opening_balance || 0) + Number(headerForm.central_fund_received || 0) - expenseTotal"
               disabled
               type="number"
               class="w-full border rounded-lg px-3 py-2 bg-gray-50"
@@ -227,7 +247,7 @@ function deleteReportItem(item) {
         </div>
         <div class="bg-white rounded-xl shadow p-4">
           <div class="text-sm text-gray-500">Total Pengeluaran</div>
-          <div class="text-lg font-bold text-red-600">{{ formatRupiah(report?.expense_total) }}</div>
+          <div class="text-lg font-bold text-red-600">{{ formatRupiah(expenseTotal) }}</div>
         </div>
         <div class="bg-white rounded-xl shadow p-4">
           <div class="text-sm text-gray-500">Saldo Ditahan</div>
@@ -253,15 +273,15 @@ function deleteReportItem(item) {
           <tbody>
             <tr v-for="(item, index) in expenseItems" :key="item.id" class="border-t">
               <td class="p-3">{{ index + 1 }}</td>
-              <td class="px-4 py-3 text-sm text-gray-700">{{ formatDate(item.entry_date) }}</td>
-              <td class="p-3">{{ item.category || '-' }}</td>
-              <td class="p-3">{{ item.description }}</td>
-              <td class="p-3 text-right">{{ formatRupiah(item.amount) }}</td>
+              <td class="px-4 py-3 text-sm text-gray-700">{{ formatDate(item.tanggal) }}</td>
+              <td class="p-3">{{ item.kategori || '-' }}</td>
+              <td class="p-3">{{ item.keterangan }}</td>
+              <td class="p-3 text-right">{{ formatRupiah(item.jumlah) }}</td>
               <td class="p-3 text-right">
                 <button
                   type="button"
                   class="px-3 py-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700"
-                  @click="deleteReportItem(item)"
+                  @click="deletePengeluaran(item)"
                 >
                   Delete
                 </button>
@@ -282,9 +302,10 @@ function deleteReportItem(item) {
           <thead class="bg-slate-100">
             <tr>
               <th class="p-3 text-left">No</th>
-              <th class="p-3 text-left">Bulan Tujuan</th>
-              <th class="p-3 text-left">Kategori</th>
-              <th class="p-3 text-left">Uraian</th>
+              <th class="p-3 text-left">Periode</th>
+              <th class="p-3 text-left">kategori</th>
+              <th class="p-3 text-left">Keterangan</th>
+              <!-- <th class="p-3 text-left">Status</th> -->
               <th class="p-3 text-right">Jumlah</th>
               <th class="p-3 text-right">Aksi</th>
             </tr>
@@ -292,22 +313,23 @@ function deleteReportItem(item) {
           <tbody>
             <tr v-for="(item, index) in proposalItems" :key="item.id" class="border-t">
               <td class="p-3">{{ index + 1 }}</td>
-              <td class="p-3">{{ monthLabel(item.target_month) }} {{ item.target_year }}</td>
-              <td class="p-3">{{ item.category || '-' }}</td>
-              <td class="p-3">{{ item.description }}</td>
-              <td class="p-3 text-right">{{ formatRupiah(item.amount) }}</td>
+              <td class="p-3">{{ formatPeriod(item.tanggal) }}</td>
+              <td class="p-3">{{ item.keperluan }}</td>
+              <td class="p-3">{{ item.keterangan || '-' }}</td>
+              <!-- <td class="p-3">{{ item.status }}</td> -->
+              <td class="p-3 text-right">{{ formatRupiah(item.jumlah) }}</td>
               <td class="p-3 text-right">
                 <button
                   type="button"
                   class="px-3 py-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700"
-                  @click="deleteReportItem(item)"
+                  @click="deletePengajuan(item)"
                 >
                   Delete
                 </button>
               </td>
             </tr>
             <tr v-if="proposalItems.length === 0">
-              <td colspan="6" class="p-4 text-center text-gray-500">Belum ada data pengajuan</td>
+              <td colspan="7" class="p-4 text-center text-gray-500">Belum ada data pengajuan</td>
             </tr>
           </tbody>
         </table>
