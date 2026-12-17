@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { router } from '@inertiajs/vue3'
 import AppLayout from '@/Layouts/AppLayout.vue'
 
@@ -11,12 +11,15 @@ const props = defineProps({
     type: Object,
     default: () => ({
       branch_id: null,
-      month: new Date().getMonth() + 1, // Langsung inisialisasi di sini tanpa variabel luar
-      year: new Date().getFullYear()    // Langsung inisialisasi di sini tanpa variabel luar
-    })
+      period_start: '',
+      period_end: '',
+      month: new Date().getMonth() + 1,
+      year: new Date().getFullYear(),
+    }),
   },
   infakPaid: { type: Array, default: () => [] },
   infakUnpaid: { type: Array, default: () => [] },
+  arrearsList: { type: Array, default: () => [] },
   pengeluaranList: { type: Array, default: () => [] },
   pengajuanList: { type: Array, default: () => [] },
   totals: {
@@ -24,47 +27,75 @@ const props = defineProps({
     default: () => ({
       infak_paid: 0,
       infak_unpaid: 0,
+      arrears: 0,
       pengeluaran: 0,
       pengajuan: 0,
     }),
   },
 })
 
+function normalizeDateInput(val) {
+  if (!val) return ''
+  return String(val).slice(0, 10)
+}
+
+function resolveMonthYearFromPeriod(startStr, endStr) {
+  const refDate = endStr || startStr
+  if (refDate) {
+    const parts = refDate.split('-').map(Number)
+    if (parts.length === 3 && parts[0] && parts[1]) {
+      return { year: parts[0], month: parts[1] }
+    }
+  }
+  return {
+    month: Number(props.filters?.month || now.getMonth() + 1),
+    year: Number(props.filters?.year || now.getFullYear()),
+  }
+}
+
 const filterForm = ref({
-  branch_id: props.filters.branch_id ?? props.branches[0]?.id ?? '',
-  month: Number(props.filters.month || now.getMonth() + 1),
-  year: Number(props.filters.year || now.getFullYear()),
+  branch_id: props.filters?.branch_id ?? props.branches?.[0]?.id ?? '',
+  period_start: normalizeDateInput(props.filters?.period_start),
+  period_end: normalizeDateInput(props.filters?.period_end),
 })
+
+watch(
+  () => props.filters,
+  (newFilters) => {
+    filterForm.value.branch_id = newFilters?.branch_id ?? props.branches?.[0]?.id ?? ''
+    if (newFilters?.period_start !== undefined) {
+      filterForm.value.period_start = normalizeDateInput(newFilters.period_start)
+    }
+    if (newFilters?.period_end !== undefined) {
+      filterForm.value.period_end = normalizeDateInput(newFilters.period_end)
+    }
+  },
+  { deep: true }
+)
 
 const searchInfak = ref('')
 const searchPengeluaran = ref('')
 const searchPengajuan = ref('')
 
-const daftarBulan = [
-  { value: 1, label: 'Januari' },
-  { value: 2, label: 'Februari' },
-  { value: 3, label: 'Maret' },
-  { value: 4, label: 'April' },
-  { value: 5, label: 'Mei' },
-  { value: 6, label: 'Juni' },
-  { value: 7, label: 'Juli' },
-  { value: 8, label: 'Agustus' },
-  { value: 9, label: 'September' },
-  { value: 10, label: 'Oktober' },
-  { value: 11, label: 'November' },
-  { value: 12, label: 'Desember' },
-]
+function buildFilterPayload() {
+  const { month, year } = resolveMonthYearFromPeriod(
+    filterForm.value.period_start,
+    filterForm.value.period_end
+  )
 
-const tahunSekarang = now.getFullYear()
-const daftarTahun = Array.from({ length: 7 }, (_, i) => tahunSekarang - 5 + i)
+  return {
+    branch_id: filterForm.value.branch_id || '',
+    period_start: filterForm.value.period_start || '',
+    period_end: filterForm.value.period_end || '',
+    month,
+    year,
+  }
+}
 
 function applyFilter() {
-  router.get('/detail-lap', {
-    branch_id: filterForm.value.branch_id,
-    month: filterForm.value.month,
-    year: filterForm.value.year,
-  }, {
+  router.get('/detail-lap', buildFilterPayload(), {
     preserveState: true,
+    preserveScroll: true,
     replace: true,
   })
 }
@@ -77,10 +108,22 @@ function formatRupiah(val) {
   }).format(Number(val || 0))
 }
 
+function parseLocalDate(value) {
+  if (!value) return null
+  const str = String(value).slice(0, 10)
+  const parts = str.split('-')
+  if (parts.length === 3) {
+    const [y, m, d] = parts.map(Number)
+    const dt = new Date(y, m - 1, d)
+    return Number.isNaN(dt.getTime()) ? null : dt
+  }
+  const dt = new Date(value)
+  return Number.isNaN(dt.getTime()) ? null : dt
+}
+
 function formatDate(value) {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return value
+  const date = parseLocalDate(value)
+  if (!date) return value || '-'
   return date.toLocaleDateString('id-ID', {
     day: 'numeric',
     month: 'long',
@@ -94,27 +137,56 @@ function matches(text, q) {
 }
 
 const paidRows = computed(() =>
-  props.infakPaid.filter((row) => matches(row.student_name, searchInfak.value))
+  (props.infakPaid || []).filter((row) => matches(row.student_name, searchInfak.value))
 )
+
 const unpaidRows = computed(() =>
-  props.infakUnpaid.filter((row) => matches(row.student_name, searchInfak.value))
+  (props.infakUnpaid || []).filter((row) => matches(row.student_name, searchInfak.value))
 )
+
+const filteredArrears = computed(() =>
+  (props.arrearsList || []).filter(
+    (person) =>
+      Number(person.total_tunggakan || 0) > 0 &&
+      matches(person.name, searchInfak.value)
+  )
+)
+
+const arrearsInfakTotal = computed(() =>
+  filteredArrears.value.reduce((sum, r) => sum + Number(r.infak_sisa || 0), 0)
+)
+
+const arrearsMediaTotal = computed(() =>
+  filteredArrears.value.reduce((sum, r) => sum + Number(r.media_sisa || 0), 0)
+)
+
+const arrearsTabloidTotal = computed(() =>
+  filteredArrears.value.reduce((sum, r) => sum + Number(r.tabloid_sisa || 0), 0)
+)
+
+const filteredArrearsTotal = computed(() =>
+  filteredArrears.value.reduce((sum, r) => sum + Number(r.total_tunggakan || 0), 0)
+)
+
 const pengeluaranRows = computed(() =>
-  props.pengeluaranList.filter((row) =>
+  (props.pengeluaranList || []).filter((row) =>
     matches(`${row.kategori} ${row.keterangan}`, searchPengeluaran.value)
   )
 )
+
 const pengajuanRows = computed(() =>
-  props.pengajuanList.filter((row) =>
+  (props.pengajuanList || []).filter((row) =>
     matches(`${row.keperluan} ${row.keterangan} ${row.status}`, searchPengajuan.value)
   )
 )
 
 function queryString() {
-  const params = new URLSearchParams({
-    branch_id: String(filterForm.value.branch_id || ''),
-    month: String(filterForm.value.month),
-    year: String(filterForm.value.year),
+  const payload = buildFilterPayload()
+  const params = new URLSearchParams()
+  Object.entries(payload).forEach(([key, val]) => {
+    if (val !== '' && val !== null && val !== undefined) {
+      params.set(key, String(val))
+    }
   })
   return params.toString()
 }
@@ -139,7 +211,7 @@ function previewReport() {
         <div>
           <h1 class="text-2xl font-bold text-gray-800">Detail Laporan</h1>
           <p class="text-sm text-gray-500 mt-1">
-            Rincian infak, pengeluaran, dan pengajuan berdasarkan periode.
+            Rincian infak, tunggakan, pengeluaran, dan pengajuan berdasarkan periode.
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
@@ -167,9 +239,10 @@ function previewReport() {
         </div>
       </div>
 
+      <!-- Filter -->
       <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-4">
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
-          <div>
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+          <div class="md:col-span-4">
             <label class="text-xs font-semibold text-gray-600 uppercase">Cabang</label>
             <select
               v-model="filterForm.branch_id"
@@ -181,29 +254,30 @@ function previewReport() {
               </option>
             </select>
           </div>
-          <div>
-            <label class="text-xs font-semibold text-gray-600 uppercase">Bulan</label>
-            <select
-              v-model.number="filterForm.month"
+          <div class="md:col-span-3">
+            <label class="text-xs font-semibold text-gray-600 uppercase">Period Start</label>
+            <input
+              v-model="filterForm.period_start"
+              type="date"
               class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
-              @change="applyFilter"
-            >
-              <option v-for="item in daftarBulan" :key="item.value" :value="item.value">
-                {{ item.label }}
-              </option>
-            </select>
+            />
           </div>
-          <div>
-            <label class="text-xs font-semibold text-gray-600 uppercase">Tahun</label>
-            <select
-              v-model.number="filterForm.year"
+          <div class="md:col-span-3">
+            <label class="text-xs font-semibold text-gray-600 uppercase">Period End</label>
+            <input
+              v-model="filterForm.period_end"
+              type="date"
               class="mt-1 w-full px-3 py-2 border border-gray-300 rounded-lg bg-white text-sm"
-              @change="applyFilter"
+            />
+          </div>
+          <div class="md:col-span-2 flex items-end">
+            <button
+              type="button"
+              class="w-full px-4 py-2 rounded-lg bg-slate-800 text-white hover:bg-slate-900 text-sm font-medium"
+              @click="applyFilter"
             >
-              <option v-for="tahun in daftarTahun" :key="tahun" :value="tahun">
-                {{ tahun }}
-              </option>
-            </select>
+              Tampilkan
+            </button>
           </div>
         </div>
       </div>
@@ -245,14 +319,14 @@ function previewReport() {
                 <td class="px-4 py-3 text-right">{{ formatRupiah(row.jumlah_infak) }}</td>
                 <td class="px-4 py-3 text-right font-medium">{{ formatRupiah(row.paid_amount) }}</td>
               </tr>
-              <tr v-if="paidRows.length === 0">
+              <tr v-if="(paidRows?.length ?? 0) === 0">
                 <td colspan="4" class="px-4 py-4 text-center text-gray-400">
                   Tidak ada data yang sudah bayar
                 </td>
               </tr>
               <tr class="bg-gray-50 font-semibold">
                 <td colspan="3" class="px-4 py-3 text-right">Total Dibayar</td>
-                <td class="px-4 py-3 text-right">{{ formatRupiah(totals.infak_paid) }}</td>
+                <td class="px-4 py-3 text-right">{{ formatRupiah(totals?.infak_paid) }}</td>
               </tr>
 
               <tr class="bg-rose-50">
@@ -270,20 +344,119 @@ function previewReport() {
                 <td class="px-4 py-3 text-right">{{ formatRupiah(row.jumlah_infak) }}</td>
                 <td class="px-4 py-3 text-right">{{ formatRupiah(row.paid_amount) }}</td>
               </tr>
-              <tr v-if="unpaidRows.length === 0">
+              <tr v-if="(unpaidRows?.length ?? 0) === 0">
                 <td colspan="4" class="px-4 py-4 text-center text-gray-400">
                   Tidak ada data yang belum bayar
                 </td>
               </tr>
               <tr class="bg-gray-50 font-semibold">
                 <td colspan="2" class="px-4 py-3 text-right">Total Infak Belum Bayar</td>
-                <td class="px-4 py-3 text-right">{{ formatRupiah(totals.infak_unpaid) }}</td>
+                <td class="px-4 py-3 text-right">{{ formatRupiah(totals?.infak_unpaid) }}</td>
                 <td class="px-4 py-3"></td>
               </tr>
             </tbody>
           </table>
         </div>
       </div>
+
+      <!-- Blok Rekap Tunggakan / Sisa Tagihan (Infak, Media, Tabloid) -->
+      <section class="rounded-xl border border-slate-200 bg-white p-4 sm:p-5 shadow-xs">
+        <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h2 class="text-base font-semibold text-slate-800">
+              Rekap Tunggakan / Sisa Tagihan (Infak, Media, Tabloid)
+            </h2>
+            <p class="text-xs text-slate-500">
+              Akumulasi sisa tagihan lintas bulan untuk tagihan yang sudah tercatat di pembayaran (hanya menampilkan yang masih memiliki tunggakan).
+            </p>
+          </div>
+          <div class="text-right">
+            <span class="text-[11px] uppercase tracking-wide text-slate-400 block">Total Tunggakan</span>
+            <span class="text-sm font-bold text-rose-600 tabular-nums">
+              {{ formatRupiah(filteredArrearsTotal) }}
+            </span>
+          </div>
+        </div>
+
+        <div class="mt-3 overflow-x-auto">
+          <table class="w-full text-left border-collapse text-xs sm:text-sm">
+            <thead>
+              <tr class="border-b border-slate-200 bg-slate-50/80 text-slate-600">
+                <th class="py-2 px-2.5 font-semibold w-10">No</th>
+                <th class="py-2 px-2.5 font-semibold">Nama</th>
+                <th class="py-2 px-2.5 font-semibold text-right">Sisa Infak</th>
+                <th class="py-2 px-2.5 font-semibold text-right">Sisa Media</th>
+                <th class="py-2 px-2.5 font-semibold text-right">Sisa Tabloid</th>
+                <th class="py-2 px-2.5 font-semibold text-right">Total Tunggakan</th>
+              </tr>
+            </thead>
+            <tbody class="divide-y divide-slate-100">
+              <template v-if="(filteredArrears?.length ?? 0) > 0">
+                <tr
+                  v-for="(person, idx) in filteredArrears"
+                  :key="person.student_id"
+                  class="hover:bg-slate-50/70 transition-colors"
+                >
+                  <td class="py-2 px-2.5 text-slate-500 tabular-nums align-top">{{ idx + 1 }}</td>
+                  <td class="py-2 px-2.5 align-top">
+                    <div class="font-medium text-slate-800">{{ person.name }}</div>
+                    <div
+                      v-if="(person?.months?.length ?? 0) > 0"
+                      class="mt-1 flex flex-wrap gap-1.5"
+                    >
+                      <span
+                        v-for="m in person.months"
+                        :key="`${person.student_id}-${m.year}-${m.month}`"
+                        class="inline-flex items-center gap-1 rounded bg-amber-50 border border-amber-200/80 px-1.5 py-0.5 text-[11px] text-amber-800 tabular-nums"
+                      >
+                        <span>{{ m.label }}:</span>
+                        <strong class="font-semibold">{{ formatRupiah(m.subtotal_sisa) }}</strong>
+                      </span>
+                    </div>
+                  </td>
+                  <td class="py-2 px-2.5 text-right tabular-nums text-slate-700 align-top">
+                    {{ formatRupiah(person.infak_sisa) }}
+                  </td>
+                  <td class="py-2 px-2.5 text-right tabular-nums text-slate-700 align-top">
+                    {{ formatRupiah(person.media_sisa) }}
+                  </td>
+                  <td class="py-2 px-2.5 text-right tabular-nums text-slate-700 align-top">
+                    {{ formatRupiah(person.tabloid_sisa) }}
+                  </td>
+                  <td class="py-2 px-2.5 text-right tabular-nums font-semibold text-rose-600 align-top">
+                    {{ formatRupiah(person.total_tunggakan) }}
+                  </td>
+                </tr>
+              </template>
+              <tr v-else>
+                <td colspan="6" class="py-5 px-3 text-center text-slate-400">
+                  Tidak ada tunggakan pada tagihan yang sudah masuk pembayaran.
+                </td>
+              </tr>
+            </tbody>
+            <tfoot
+              v-if="(filteredArrears?.length ?? 0) > 0"
+              class="border-t-2 border-slate-200 bg-slate-50 font-semibold text-slate-800"
+            >
+              <tr>
+                <td colspan="2" class="py-2.5 px-2.5 text-right">Total Keseluruhan</td>
+                <td class="py-2.5 px-2.5 text-right tabular-nums">
+                  {{ formatRupiah(arrearsInfakTotal) }}
+                </td>
+                <td class="py-2.5 px-2.5 text-right tabular-nums">
+                  {{ formatRupiah(arrearsMediaTotal) }}
+                </td>
+                <td class="py-2.5 px-2.5 text-right tabular-nums">
+                  {{ formatRupiah(arrearsTabloidTotal) }}
+                </td>
+                <td class="py-2.5 px-2.5 text-right tabular-nums text-rose-600 font-bold">
+                  {{ formatRupiah(filteredArrearsTotal) }}
+                </td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
+      </section>
 
       <!-- Datatable 2: Pengeluaran -->
       <div class="bg-white rounded-xl shadow-sm border border-gray-100 p-5">
@@ -319,14 +492,14 @@ function previewReport() {
                 <td class="px-4 py-3">{{ row.keterangan }}</td>
                 <td class="px-4 py-3 text-right font-medium">{{ formatRupiah(row.jumlah) }}</td>
               </tr>
-              <tr v-if="pengeluaranRows.length === 0">
+              <tr v-if="(pengeluaranRows?.length ?? 0) === 0">
                 <td colspan="5" class="px-4 py-8 text-center text-gray-400">
                   Belum ada data pengeluaran untuk periode ini
                 </td>
               </tr>
               <tr class="bg-gray-50 font-semibold">
                 <td colspan="4" class="px-4 py-3 text-right">Total</td>
-                <td class="px-4 py-3 text-right">{{ formatRupiah(totals.pengeluaran) }}</td>
+                <td class="px-4 py-3 text-right">{{ formatRupiah(totals?.pengeluaran) }}</td>
               </tr>
             </tbody>
           </table>
@@ -369,14 +542,14 @@ function previewReport() {
                 <td class="px-4 py-3">{{ row.status }}</td>
                 <td class="px-4 py-3 text-right font-medium">{{ formatRupiah(row.jumlah) }}</td>
               </tr>
-              <tr v-if="pengajuanRows.length === 0">
+              <tr v-if="(pengajuanRows?.length ?? 0) === 0">
                 <td colspan="6" class="px-4 py-8 text-center text-gray-400">
                   Belum ada data pengajuan untuk periode ini
                 </td>
               </tr>
               <tr class="bg-gray-50 font-semibold">
                 <td colspan="5" class="px-4 py-3 text-right">Total</td>
-                <td class="px-4 py-3 text-right">{{ formatRupiah(totals.pengajuan) }}</td>
+                <td class="px-4 py-3 text-right">{{ formatRupiah(totals?.pengajuan) }}</td>
               </tr>
             </tbody>
           </table>

@@ -13,4 +13,9 @@ class Pengajuan extends Model
         'jumlah',
         'status',
     ];
+
+    protected $casts = [
+        'tanggal' => 'date:Y-m-d',
+        'jumlah'  => 'decimal:2',
+    ];
 }

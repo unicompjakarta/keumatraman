@@ -29,3 +29,6 @@ Thumbs.db
 # Khusus untuk SQLite Anda
 database/database.sqlite
 database/database.sqlite-journal
+
+*_backup_*
+

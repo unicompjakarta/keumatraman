@@ -15,8 +15,16 @@ class Payment extends Model
         'bill_id',
         'payment_date',
         'payment_method_id',
+        'is_talangan',
         'note',
     ];
+
+    protected function casts(): array
+{
+    return [
+        'is_talangan' => 'boolean',
+    ];
+}
 
     public function bill()
     {

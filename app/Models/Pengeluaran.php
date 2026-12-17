@@ -12,4 +12,9 @@ class Pengeluaran extends Model
         'keterangan',
         'jumlah',
     ];
+
+    protected $casts = [
+        'tanggal' => 'date:Y-m-d',
+        'jumlah'  => 'decimal:2',
+    ];
 }

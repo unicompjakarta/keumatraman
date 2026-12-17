@@ -155,6 +155,9 @@ Route::post('/bills/generate', [DashboardController::class, 'generateMonthlyBill
     ->middleware(['auth', 'verified'])
     ->name('bills.generate');
 
+//Talangan
+Route::patch('/payments/{payment}/lunasi-talangan', [PaymentController::class, 'lunasiTalangan'])
+    ->name('payments.lunasi-talangan');
 
 
 require __DIR__.'/auth.php';

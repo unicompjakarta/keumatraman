@@ -12,6 +12,8 @@ class MonthlyFinancialReport extends Model
         'branch_id',
         'month',
         'year',
+        'period_start',
+        'period_end',
         'employee_total',
         'employee_contributor_total',
         'monthly_target_amount',

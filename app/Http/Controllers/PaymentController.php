@@ -519,6 +519,7 @@ public function store(Request $request)
         'year'              => ['required_with:student_id', 'integer', 'min:2020'],
         'payment_date'      => ['required', 'date'],
         'payment_method_id' => ['required', 'exists:payment_methods,id'],
+        'is_talangan'       => ['nullable', 'boolean'],
         'note'              => ['nullable', 'string'],
 
         'items'             => ['required', 'array', 'min:1'],
@@ -598,6 +599,7 @@ public function store(Request $request)
         // 3. Buat Header Pembayaran
         $payment = Payment::create([
             'bill_id'           => $bill->id,
+            'is_talangan'       => $request->boolean('is_talangan'),
             'payment_date'      => $data['payment_date'],
             'payment_method_id' => $data['payment_method_id'],
             'note'              => $data['note'] ?? null,
@@ -657,4 +659,28 @@ public function store(Request $request)
         ], 500);
     }
 }
+
+public function lunasiTalangan(Request $request, Payment $payment)
+{
+    $validated = $request->validate([
+        'note' => ['nullable', 'string', 'max:500'],
+    ]);
+
+    $note = $payment->note;
+    if (! empty($validated['note'])) {
+        $suffix = '[Lunasi Talangan] ' . trim($validated['note']);
+        $note = $note ? ($note . ' | ' . $suffix) : $suffix;
+    }
+
+    $payment->update([
+        'is_talangan' => false,
+        'note'        => $note,
+    ]);
+
+    return response()->json([
+        'message' => 'Status talangan berhasil dilunasi.',
+        'payment' => $payment->fresh(),
+    ]);
+}
+
 }

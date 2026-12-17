@@ -206,39 +206,35 @@
         </div>
 
         <div class="section">
-            <h3>Daftar Pengajuan Dana</h3>
+            <h3>Daftar Pengajuan Dana {{ \Carbon\Carbon::parse($year . '-' . $month . '-01')->translatedFormat('F Y') }}</h3>
             <table class="table">
-                <thead>
-                    <tr>
-                        <th width="50">No</th>
-                        <th width="140">Periode</th>
-                        <th width="140">Kategori</th>
-                        <th>Uraian</th>
-                        <th width="150">Jumlah</th>
-                    </tr>
-                </thead>
-                <tbody>
-                    @forelse($proposalItems as $item)
-                        <tr>
-                            <td class="text-center">{{ $loop->iteration }}</td>
-                            <td class="text-center">
-                                {{ $item->target_month ? sprintf('%02d', $item->target_month) : '-' }}/{{ $item->target_year ?? '-' }}
-                            </td>
-                            <td>{{ $item->category ?? '-' }}</td>
-                            <td>{{ $item->description }}</td>
-                            <td class="text-right">Rp {{ number_format($item->amount, 0, ',', '.') }}</td>
-                        </tr>
-                    @empty
-                        <tr>
-                            <td colspan="5" class="text-center">Belum ada data pengajuan</td>
-                        </tr>
-                    @endforelse
-                    <tr>
-                        <td colspan="4" class="text-right"><strong>Total</strong></td>
-                        <td class="text-right"><strong>Rp {{ number_format($proposalTotal ?? 0, 0, ',', '.') }}</strong></td>
-                    </tr>
-                </tbody>
-            </table>
+        <thead>
+            <tr>
+                <th width="50">No</th>
+                <th width="160">Kategori</th>
+                <th>Uraian</th>
+                <th width="150">Jumlah</th>
+            </tr>
+        </thead>
+        <tbody>
+            @forelse($proposalItems as $item)
+                <tr>
+                    <td class="text-center">{{ $loop->iteration }}</td>
+                    <td>{{ $item->category ?? ($item->keperluan ?? '-') }}</td>
+                    <td>{{ $item->description ?? ($item->keterangan ?? '-') }}</td>
+                    <td class="text-right">Rp {{ number_format($item->amount ?? ($item->jumlah ?? 0), 0, ',', '.') }}</td>
+                </tr>
+            @empty
+                <tr>
+                    <td colspan="4" class="text-center">Belum ada data pengajuan</td>
+                </tr>
+            @endforelse
+            <tr>
+                <td colspan="3" class="text-right"><strong>Total</strong></td>
+                <td class="text-right"><strong>Rp {{ number_format($proposalTotal ?? 0, 0, ',', '.') }}</strong></td>
+            </tr>
+        </tbody>
+    </table>
         </div>
 
         <div class="section">

@@ -20,15 +20,15 @@ FILTER (DEFAULT BULAN INI)
 const now = new Date()
 
 const filter = ref({
-  month: now.getMonth() + 1,
-  year: now.getFullYear(),
-  q: '',
-  status: '',
+  month: props.filter?.month ?? now.getMonth() + 1,
+  year: props.filter?.year ?? now.getFullYear(),
+  q: props.filter?.q ?? '',
+  status: props.filter?.status ?? '',
 })
 
 function applyFilter() {
   router.get('/dashboard', filter.value, {
-    preserveState: true
+    preserveState: true,
   })
 }
 
@@ -50,7 +50,17 @@ async function excludeBill(bill) {
   if (!confirm(`Hapus ${bill?.student?.name || 'siswa'} dari tabel tagihan bulan ini?`)) return
 
   try {
-    await axios.delete(`/bills/${bill.id}`)
+    if (bill.id) {
+      await axios.delete(`/bills/${bill.id}`)
+    } else {
+      const studentId = bill.student_id || bill.student?.id
+      const month = bill.month || props.filter?.month
+      const year = bill.year || props.filter?.year
+
+      await axios.delete('/bills/exclude-virtual', {
+        data: { student_id: studentId, month, year },
+      })
+    }
     applyFilter()
   } catch (e) {
     alert(e.response?.data?.message || 'Gagal hapus dari tabel tagihan')
@@ -65,6 +75,7 @@ const showAdd = ref(false)
 const showPay = ref(false)
 
 const selectedBill = ref(null)
+
 /* Blok Status */
 const showPaymentDetail = ref(false)
 const selectedPaymentBill = ref(null)
@@ -109,7 +120,7 @@ const paymentGroupsByYear = computed(() => {
         const da = new Date(a.payment_date || a.date || a.created_at)
         const db = new Date(b.payment_date || b.date || b.created_at)
         return db - da
-      })
+      }),
     }))
 })
 
@@ -126,8 +137,75 @@ const paymentDate = ref(
 )
 
 const paymentMethod = ref(null)
-
 const paymentNote = ref('')
+const paymentIsTalangan = ref(false)
+
+/* =========================
+TALANGAN (FLAG & MODAL LUNASI)
+========================= */
+
+const showLunasiTalanganModal = ref(false)
+const selectedTalanganBill = ref(null)
+const selectedTalanganPayment = ref(null)
+const lunasiNote = ref('')
+const isSubmittingLunasi = ref(false)
+
+function getTalanganPayments(bill) {
+  return (bill?.payments || []).filter(p => Boolean(p?.is_talangan))
+}
+
+function hasTalangan(bill) {
+  return getTalanganPayments(bill).length > 0
+}
+
+function openLunasiTalangan(bill) {
+  const list = getTalanganPayments(bill)
+  if (!list.length) return
+
+  selectedTalanganBill.value = bill
+  selectedTalanganPayment.value = list[0]
+  lunasiNote.value = ''
+  showLunasiTalanganModal.value = true
+}
+
+function closeLunasiTalangan() {
+  showLunasiTalanganModal.value = false
+  selectedTalanganBill.value = null
+  selectedTalanganPayment.value = null
+  lunasiNote.value = ''
+}
+
+async function submitLunasiTalangan() {
+  if (!selectedTalanganPayment.value?.id || isSubmittingLunasi.value) return
+
+  isSubmittingLunasi.value = true
+  try {
+    await axios.patch(`/payments/${selectedTalanganPayment.value.id}/lunasi-talangan`, {
+      note: lunasiNote.value || null,
+    })
+
+    closeLunasiTalangan()
+
+    router.visit(window.location.pathname, {
+      data: {
+        month: props.filter?.month ?? filter.value.month,
+        year: props.filter?.year ?? filter.value.year,
+        q: props.filter?.q ?? filter.value.q,
+        status: props.filter?.status ?? filter.value.status,
+      },
+      preserveState: false,
+      preserveScroll: true,
+    })
+  } catch (e) {
+    alert(
+      e.response?.data?.message ||
+      e.response?.data?.error ||
+      'Gagal melunasi talangan'
+    )
+  } finally {
+    isSubmittingLunasi.value = false
+  }
+}
 
 /* =========================
 WATCH RESET
@@ -200,6 +278,10 @@ function statusBadgeClass(status) {
 /* =========================
 SUMMARY
 ========================= */
+
+const totalSiswa = computed(() =>
+  props.bills.length
+)
 
 /* =========================
 SUMMARY FILTER (CLIENT SIDE)
@@ -343,12 +425,20 @@ function openPay(bill) {
     return
   }
 
-  selectedBill.value = bill
+  selectedBill.value = {
+    ...bill,
+    id: bill.id || null,
+    student_id: bill.student_id || bill.student?.id,
+    month: bill.month || props.filter?.month,
+    year: bill.year || props.filter?.year,
+  }
+
   showPay.value = true
 
   paymentDate.value = new Date().toISOString().slice(0, 10)
   paymentMethod.value = props.paymentMethods?.[0]?.id ?? null
   paymentNote.value = ''
+  paymentIsTalangan.value = false
 
   if (!selectedBill.value?.items) return
 
@@ -366,17 +456,24 @@ const totalBayar = computed(() => {
     .reduce((sum, i) => {
       if (i.checked)
         return sum + (i.pay_amount || 0)
+
       return sum
     }, 0)
 })
 
 async function submitBayar() {
   try {
+    if (!selectedBill.value) {
+      alert('Pilih tagihan terlebih dahulu')
+      return
+    }
+
     const items = selectedBill.value.items
-      .filter(i => i.checked && i.pay_amount > 0)
+      .filter(i => (i.checked || i.pay_amount > 0) && i.pay_amount > 0)
       .map(i => ({
-        id: i.id,
-        amount: i.pay_amount
+        id: i.id || null,
+        product_id: i.product_id,
+        amount: i.pay_amount,
       }))
 
     if (!items.length) {
@@ -389,22 +486,42 @@ async function submitBayar() {
       return
     }
 
+    const studentId = selectedBill.value.student_id || selectedBill.value.student?.id
+    const month = selectedBill.value.month || props.filter?.month
+    const year = selectedBill.value.year || props.filter?.year
+
+    if (!studentId || !month || !year) {
+      alert('Data siswa atau periode bulan/tahun tidak valid.')
+      return
+    }
+
     const payload = {
-      bill_id: selectedBill.value.id,
+      bill_id: selectedBill.value.id || null,
+      student_id: studentId,
+      month,
+      year,
       payment_date: paymentDate.value,
       payment_method_id: paymentMethod.value,
+      is_talangan: Boolean(paymentIsTalangan.value),
       note: paymentNote.value,
-      items
+      items,
     }
 
     const res = await axios.post('/payments', payload)
 
     alert(res.data.message)
-
     showPay.value = false
+    paymentIsTalangan.value = false
 
-    router.reload({
-      only: ['bills']
+    router.visit(window.location.pathname, {
+      data: {
+        month: props.filter?.month,
+        year: props.filter?.year,
+        q: props.filter?.q,
+        status: props.filter?.status,
+      },
+      preserveState: false,
+      preserveScroll: true,
     })
   } catch (e) {
     alert(
@@ -421,7 +538,7 @@ STUDENT
 
 const globalPrice = {
   media: 10000,
-  tabloid: 10000
+  tabloid: 10000,
 }
 
 const form = ref({
@@ -434,14 +551,14 @@ const form = ref({
   media: {
     active: false,
     price: globalPrice.media,
-    qty: 1
+    qty: 1,
   },
 
   tabloid: {
     active: false,
     price: globalPrice.tabloid,
-    qty: 1
-  }
+    qty: 1,
+  },
 })
 
 function resetForm() {
@@ -455,14 +572,14 @@ function resetForm() {
     media: {
       active: false,
       price: globalPrice.media,
-      qty: 1
+      qty: 1,
     },
 
     tabloid: {
       active: false,
       price: globalPrice.tabloid,
-      qty: 1
-    }
+      qty: 1,
+    },
   }
 }
 
@@ -481,14 +598,14 @@ function editStudent(bill) {
     media: {
       active: student.media?.active ?? !!student.media_active,
       qty: student.media?.qty ?? student.media_qty ?? 1,
-      price: student.media?.price ?? student.media_price ?? globalPrice.media
+      price: student.media?.price ?? student.media_price ?? globalPrice.media,
     },
 
     tabloid: {
       active: student.tabloid?.active ?? !!student.tabloid_active,
       qty: student.tabloid?.qty ?? student.tabloid_qty ?? 1,
-      price: student.tabloid?.price ?? student.tabloid_price ?? globalPrice.tabloid
-    }
+      price: student.tabloid?.price ?? student.tabloid_price ?? globalPrice.tabloid,
+    },
   }
 
   currentBill.value = bill
@@ -505,16 +622,17 @@ function isFinancialLocked() {
 function saveStudent() {
   const payload = {
     ...form.value,
+    phone: form.value.phone || '',
     media: {
       active: form.value.media.active,
       price: form.value.media.price || globalPrice.media,
-      qty: form.value.media.qty || 1
+      qty: form.value.media.qty || 1,
     },
     tabloid: {
       active: form.value.tabloid.active,
       price: form.value.tabloid.price || globalPrice.tabloid,
-      qty: form.value.tabloid.qty || 1
-    }
+      qty: form.value.tabloid.qty || 1,
+    },
   }
 
   const isEdit = !!form.value.id
@@ -522,7 +640,7 @@ function saveStudent() {
   const req = isEdit
     ? axios.post(`/students/${form.value.id}`, {
         ...payload,
-        _method: 'PUT'
+        _method: 'PUT',
       })
     : axios.post('/students', payload)
 
@@ -532,6 +650,7 @@ function saveStudent() {
       router.reload()
     })
     .catch(err => {
+      console.error('SAVE ERROR', err.response?.data || err)
       alert(
         err.response?.data?.message ||
         (isEdit ? 'Gagal update' : 'Gagal simpan')
@@ -543,13 +662,17 @@ function saveStudent() {
 WHATSAPP
 ========================= */
 
-function generateWA(bill) {
-  let s = bill.student
+function hasValidPhone(bill) {
+  const digits = String(bill?.student?.phone || '').replace(/\D/g, '')
+  return digits.length > 0
+}
 
-  //if (!s?.phone) {
-    //alert('Nomor HP belum ada')
-    //return '#'
- // }
+function generateWA(bill) {
+  const s = bill?.student || {}
+  const rawDigits = String(s.phone || '').replace(/\D/g, '')
+  if (!rawDigits) {
+    return 'javascript:void(0)'
+  }
 
   let total = 0
 
@@ -560,9 +683,9 @@ Berikut rincian tagihan Anda
 
 `
 
-  const infak = getItem(bill,'infak')
-  const media = getItem(bill,'media')
-  const tabloid = getItem(bill,'tabloid')
+  const infak = getItem(bill, 'infak')
+  const media = getItem(bill, 'media')
+  const tabloid = getItem(bill, 'tabloid')
 
   if (infak) {
     msg += `Infak : ${formatRupiah(infak.subtotal)}\n`
@@ -581,15 +704,12 @@ Berikut rincian tagihan Anda
 
   msg += `\n------\nTotal : ${formatRupiah(total)}`
 
-  const phone =
-    String(s.phone)
-      .replace(/\D/g,'')
-      .replace(/^0/,'62')
+  const phone = rawDigits.replace(/^0/, '62')
 
   return `https://wa.me/${phone}?text=${encodeURIComponent(msg)}`
 }
 
-/* ============= HELPER TANGGAL ==============*/
+/* ============= HELPER TANGGAL ============== */
 
 const monthNames = [
   'Januari',
@@ -603,18 +723,16 @@ const monthNames = [
   'September',
   'Oktober',
   'November',
-  'Desember'
+  'Desember',
 ]
-/* ============= END HELPER TANGGAl ==========*/
 
 /* ==== HELPER CEK LUNAS ====== */
 function isLunas(item) {
   return Number(item.paid_amount || 0)
        >= Number(item.subtotal || 0)
 }
-/* ==== END HELPER ====== */
 
-//sisa tahihan
+/* HELPER */
 function remaining(item) {
   return (
     Number(item.subtotal || 0)
@@ -622,18 +740,34 @@ function remaining(item) {
   )
 }
 
-function itemStatusClass(item) {
+function getItemStatus(item) {
   const sisa = remaining(item)
-  if (sisa <= 0) return 'text-green-600'
-  if (item.paid_amount > 0) return 'text-yellow-600 font-medium'
-  return 'text-red-600 font-medium'
+
+  if (sisa <= 0) return 'Lunas'
+
+  if (item.paid_amount > 0)
+    return 'Partial'
+
+  return 'Belum Bayar'
+}
+
+function itemStatusClass(item) {
+  const status = getItemStatus(item)
+
+  if (status === 'Partial')
+    return 'text-yellow-600 font-medium'
+
+  if (status === 'Belum Bayar')
+    return 'text-red-600 font-medium'
+
+  return 'text-green-600'
 }
 
 /* Script Multi Payment */
 const showStudentBillsModal = ref(false)
 const studentBillsData = ref({
   student: null,
-  bills: []
+  bills: [],
 })
 
 async function openStudentBillsModal(studentId) {
@@ -648,8 +782,10 @@ async function openStudentBillsModal(studentId) {
     )
   }
 }
-/* End Multi Payment */
 
+/* =========================
+FUNGSI RUPIAH
+========================= */
 const displayRupiah = (value) => {
   if (!value || value === 0) return '-'
   return formatRupiah(value)
@@ -665,8 +801,13 @@ function hasPayment(bill) {
 
 const uniqueBills = computed(() => {
   const map = new Map()
+  const isTalanganFilter = filter.value.status === 'talangan'
 
   for (const bill of props.bills || []) {
+    if (isTalanganFilter && !hasTalangan(bill)) {
+      continue
+    }
+
     const nameKey = (bill.student?.name || '').trim().toLowerCase()
     const phoneKey = String(bill.student?.phone || '').replace(/\D/g, '')
     const key = `${nameKey}__${phoneKey}` || `student-${bill.student?.id || bill.id}`
@@ -833,6 +974,7 @@ const uniqueBills = computed(() => {
             <option value="belum_bayar">Belum bayar</option>
             <option value="partial">Partial</option>
             <option value="lunas">Lunas</option>
+            <option value="talangan">Talangan</option>
           </select>
 
           <button
@@ -854,13 +996,26 @@ const uniqueBills = computed(() => {
         >
           <div class="flex items-start justify-between gap-3">
             <div class="min-w-0">
-              <button
-                type="button"
-                @click="openStudentBillsModal(bill.student.id)"
-                class="font-semibold text-left truncate w-full"
-              >
-                {{ bill.student.name }}
-              </button>
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <button
+                  type="button"
+                  @click="openStudentBillsModal(bill.student.id)"
+                  class="font-semibold text-left text-blue-600 hover:underline"
+                >
+                  {{ bill.student.name }}
+                </button>
+
+                <button
+                  v-if="hasTalangan(bill)"
+                  type="button"
+                  @click.stop="openLunasiTalangan(bill)"
+                  title="Status Talangan — klik untuk melunasi"
+                  class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300 hover:bg-amber-200 transition cursor-pointer"
+                >
+                  <span aria-hidden="true">🔥</span>
+                  <span>TALANGAN</span>
+                </button>
+              </div>
 
               <div class="text-xs text-gray-500 mt-0.5">
                 PIC: {{ bill.student.pic?.name || '-' }}
@@ -898,6 +1053,31 @@ const uniqueBills = computed(() => {
             </div>
           </div>
 
+          <template v-for="payment in (bill.payments || [])" :key="payment.id">
+            <div v-if="payment?.note || payment?.is_talangan" class="mt-2 text-xs text-gray-500 italic">
+                <span
+  v-if="payment?.is_talangan"
+  class="inline-flex items-center gap-1 not-italic font-semibold text-amber-700 mr-1"
+>
+  <svg
+    xmlns="http://w3.org"
+    viewBox="0 0 20 20"
+    fill="currentColor"
+    class="w-3.5 h-3.5 text-red-600 shrink-0"
+  >
+    <path
+      fill-rule="evenodd"
+      d="M10 18a8 8 0 1 0 0-16 8 8 0 0 0 0 16ZM8.28 7.22a.75.75 0 0 0-1.06 1.06L8.94 10l-1.72 1.72a.75.75 0 1 0 1.06 1.06L10 11.06l1.72 1.72a.75.75 0 1 0 1.06-1.06L11.06 10l1.72-1.72a.75.75 0 0 0-1.06-1.06L10 8.94 8.28 7.22Z"
+      clip-rule="evenodd"
+    />
+  </svg>
+  <!-- Teks opsional jika ada, misal: Talangan -->
+</span>
+
+              <span v-if="payment?.note">"{{ payment.note }}"</span>
+            </div>
+          </template>
+
           <div class="mt-3 grid grid-cols-2 gap-2">
             <button
               type="button"
@@ -905,7 +1085,7 @@ const uniqueBills = computed(() => {
               :disabled="isBillLunas(bill)"
               :class="[
                 'w-full px-3 py-2 rounded text-white font-semibold',
-                isBillLunas(bill) ? 'bg-gray-400' : 'bg-green-600'
+                isBillLunas(bill) ? 'bg-gray-400 cursor-not-allowed' : 'bg-green-600'
               ]"
             >
               Bayar
@@ -920,12 +1100,20 @@ const uniqueBills = computed(() => {
             </button>
 
             <a
+              v-if="hasValidPhone(bill)"
               :href="generateWA(bill)"
               target="_blank"
+              rel="noopener noreferrer"
               class="w-full px-3 py-2 rounded bg-yellow-500 text-white font-semibold text-center"
             >
               Tagih
             </a>
+            <span
+              v-else
+              class="w-full px-3 py-2 rounded bg-gray-200 text-gray-400 font-semibold text-center cursor-not-allowed"
+            >
+              Tagih
+            </span>
 
             <button
               type="button"
@@ -1207,12 +1395,20 @@ const uniqueBills = computed(() => {
               >
                 <div class="flex items-start justify-between gap-3">
                   <div class="text-sm">
-                    <div class="font-medium">
-                      {{
-                        payment.payment_date ||
-                        payment.date ||
-                        payment.created_at
-                      }}
+                    <div class="font-medium flex items-center gap-2 flex-wrap">
+                      <span>
+                        {{
+                          payment.payment_date ||
+                          payment.date ||
+                          payment.created_at
+                        }}
+                      </span>
+                      <span
+                        v-if="payment?.is_talangan"
+                        class="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-800 border border-amber-300"
+                      >
+                        🔥 TALANGAN
+                      </span>
                     </div>
 
                     <div class="text-gray-500">
@@ -1314,6 +1510,17 @@ const uniqueBills = computed(() => {
             <input type="date" v-model="paymentDate" class="w-full border p-2 rounded" />
           </div>
 
+          <label class="flex items-center gap-2 mt-2 mb-2 select-none cursor-pointer">
+            <input
+              type="checkbox"
+              v-model="paymentIsTalangan"
+              class="rounded border-gray-300 text-amber-600 focus:ring-amber-500"
+            />
+            <span class="text-sm font-medium text-gray-700">
+              Tandai sebagai <span class="text-amber-700 font-semibold">[TALANGAN]</span>
+            </span>
+          </label>
+
           <textarea
             v-model="paymentNote"
             placeholder="Catatan"
@@ -1329,6 +1536,83 @@ const uniqueBills = computed(() => {
             </button>
 
             <button @click="showPay=false" class="text-sm text-gray-500 px-2">
+              Tutup
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- MODAL LUNASI TALANGAN -->
+      <div
+        v-if="showLunasiTalanganModal"
+        class="fixed inset-0 bg-black/50 flex items-center justify-center z-50"
+      >
+        <div class="bg-white p-4 rounded-xl w-full max-w-md space-y-3 shadow-xl">
+          <div class="flex items-center justify-between border-b pb-2">
+            <h2 class="font-bold text-base text-gray-800">
+              🔥 Lunasi Talangan — {{ selectedTalanganBill?.student?.name }}
+            </h2>
+            <button
+              type="button"
+              @click="closeLunasiTalangan"
+              class="text-gray-500 hover:text-gray-700"
+            >
+              ✕
+            </button>
+          </div>
+
+          <div v-if="getTalanganPayments(selectedTalanganBill).length > 1">
+            <label class="block text-xs font-medium text-gray-600 mb-1">
+              Pilih Transaksi Talangan
+            </label>
+            <select
+              v-model="selectedTalanganPayment"
+              class="w-full border p-2 rounded text-sm bg-white"
+            >
+              <option
+                v-for="p in getTalanganPayments(selectedTalanganBill)"
+                :key="p.id"
+                :value="p"
+              >
+                #{{ p.id }} — {{ p.payment_date }} ({{ p.note || 'Tanpa catatan' }})
+              </option>
+            </select>
+          </div>
+
+          <div class="bg-amber-50 border border-amber-200 rounded-lg p-3 text-xs text-amber-900 space-y-1">
+            <div><strong>Tanggal Bayar:</strong> {{ selectedTalanganPayment?.payment_date || '-' }}</div>
+            <div><strong>Catatan Awal:</strong> {{ selectedTalanganPayment?.note || '-' }}</div>
+            <div class="text-amber-800 pt-1">
+              Melunasi akan menghapus flag & badge <strong>[TALANGAN]</strong> tanpa mengubah total pembayaran yang sudah tercatat.
+            </div>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-gray-600 mb-1">
+              Catatan Pelunasan (Opsional)
+            </label>
+            <textarea
+              v-model="lunasiNote"
+              rows="2"
+              placeholder="Contoh: Sudah diganti siswa tgl 25..."
+              class="w-full border p-2 rounded text-sm"
+            ></textarea>
+          </div>
+
+          <div class="flex gap-2 pt-2">
+            <button
+              type="button"
+              :disabled="isSubmittingLunasi"
+              @click="submitLunasiTalangan"
+              class="flex-1 bg-amber-600 hover:bg-amber-700 disabled:bg-gray-400 text-white py-2 rounded text-sm font-medium"
+            >
+              {{ isSubmittingLunasi ? 'Memproses...' : 'Lunasi Talangan' }}
+            </button>
+            <button
+              type="button"
+              @click="closeLunasiTalangan"
+              class="px-3 py-2 text-sm text-gray-600 hover:bg-gray-100 rounded"
+            >
               Tutup
             </button>
           </div>

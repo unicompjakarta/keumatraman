@@ -7,11 +7,11 @@ use App\Models\MonthlyFinancialReport;
 use App\Models\MonthlyFinancialReportItem;
 use App\Models\Pengajuan;
 use App\Models\Pengeluaran;
+use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
 use Inertia\Response;
-use Carbon\Carbon;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -23,8 +23,22 @@ class MonthlyFinancialReportController extends Controller
         $branches = Branch::orderBy('name')->get();
 
         $branchId = $request->integer('branch_id') ?: $branches->first()?->id;
-        $month = $request->integer('month') ?: now()->month;
-        $year = $request->integer('year') ?: now()->year;
+
+        [$periodStart, $periodEnd] = $this->resolvePeriodRange(
+            $request->input('period_start'),
+            $request->input('period_end'),
+            $request->filled('month') ? $request->integer('month') : null,
+            $request->filled('year') ? $request->integer('year') : null
+        );
+
+        $startDate = $periodStart->copy()->startOfDay();
+        $endDate   = $periodEnd->copy()->endOfDay();
+        $startStr  = $periodStart->toDateString();
+        $endStr    = $periodEnd->toDateString();
+
+        // Kunci 1 laporan per cabang per bulan berpatokan pada bulan & tahun dari period_end
+        $month = (int) $periodEnd->month;
+        $year  = (int) $periodEnd->year;
 
         $report = null;
         $summary = [
@@ -37,6 +51,7 @@ class MonthlyFinancialReportController extends Controller
             'total_sent_amount' => 0,
             'sent_date' => now()->toDateString(),
             'notes' => null,
+            'expense_total' => 0,
         ];
 
         $expenses = collect();
@@ -59,8 +74,6 @@ class MonthlyFinancialReportController extends Controller
             $employeeTotal = $activeBillsQuery()->count('bills.id');
 
             $employeeContributorTotal = $activeBillsQuery()
-                //->join('students', 'students.id', '=', 'bills.student_id')
-
                 ->join('bill_items', 'bill_items.bill_id', '=', 'bills.id')
                 ->join('products', 'products.id', '=', 'bill_items.product_id')
                 ->whereRaw('LOWER(products.name) = ?', ['infak'])
@@ -82,13 +95,8 @@ class MonthlyFinancialReportController extends Controller
             $mandatoryAmount = (float) $infakRows->sum('paid_amount');
             $totalSentAmount = $mandatoryAmount;
 
-            $previousMonth = $month - 1;
-            $previousYear = $year;
-
-            if ($previousMonth < 1) {
-                $previousMonth = 12;
-                $previousYear = $year - 1;
-            }
+            $previousMonth = $month === 1 ? 12 : $month - 1;
+            $previousYear  = $month === 1 ? $year - 1 : $year;
 
             $previousReport = MonthlyFinancialReport::query()
                 ->where('branch_id', $branchId)
@@ -109,6 +117,18 @@ class MonthlyFinancialReportController extends Controller
                 ? Carbon::parse($report->sent_date)->toDateString()
                 : now()->toDateString();
 
+            $expenses = Pengeluaran::query()
+                ->whereBetween('tanggal', [$startDate, $endDate])
+                ->orderBy('tanggal')
+                ->orderBy('id')
+                ->get();
+
+            $proposals = Pengajuan::query()
+                ->whereBetween('tanggal', [$startDate, $endDate])
+                ->orderByDesc('tanggal')
+                ->orderByDesc('id')
+                ->get();
+
             $summary = [
                 'employee_total' => $employeeTotal,
                 'employee_contributor_total' => $employeeContributorTotal,
@@ -119,31 +139,26 @@ class MonthlyFinancialReportController extends Controller
                 'total_sent_amount' => $totalSentAmount,
                 'sent_date' => $sentDate,
                 'notes' => $report?->notes,
+                'expense_total' => (float) $expenses->sum(fn ($item) => (float) $item->jumlah),
             ];
-
-            $expenses = Pengeluaran::query()
-                ->whereMonth('tanggal', $month)
-                ->whereYear('tanggal', $year)
-                ->orderBy('tanggal')
-                ->orderBy('id')
-                ->get();
-
-            $proposals = Pengajuan::query()
-                ->orderByDesc('tanggal')
-                ->orderByDesc('id')
-                ->get();
-
-            $summary['expense_total'] = (float) $expenses->sum(fn ($item) => (float) $item->jumlah);
         }
 
         return Inertia::render('MonthlyFinancialReports/Index', [
             'filters' => [
-                'branch_id' => $branchId,
-                'month' => $month,
-                'year' => $year,
+                'branch_id'    => $branchId,
+                'period_start' => $startStr,
+                'period_end'   => $endStr,
+                'month'        => $month,
+                'year'         => $year,
             ],
             'branches' => $branches,
-            'report' => $report,
+            'report' => $report ? array_merge($report->toArray(), [
+                'period_start' => $startStr,
+                'period_end'   => $endStr,
+            ]) : [
+                'period_start' => $startStr,
+                'period_end'   => $endStr,
+            ],
             'summary' => $summary,
             'expenses' => $expenses,
             'proposals' => $proposals,
@@ -155,12 +170,20 @@ class MonthlyFinancialReportController extends Controller
         $branches = Branch::orderBy('name')->get();
 
         $branchId = $request->integer('branch_id') ?: $branches->first()?->id;
-        $month = $request->integer('month') ?: now()->month;
-        $year = $request->integer('year') ?: now()->year;
 
         if (! $branchId) {
             abort(404);
         }
+
+        [$periodStart, $periodEnd] = $this->resolvePeriodRange(
+            $request->input('period_start'),
+            $request->input('period_end'),
+            $request->filled('month') ? $request->integer('month') : null,
+            $request->filled('year') ? $request->integer('year') : null
+        );
+
+        $month = (int) $periodEnd->month;
+        $year  = (int) $periodEnd->year;
 
         $branch = $branches->firstWhere('id', $branchId) ?? Branch::findOrFail($branchId);
 
@@ -174,7 +197,13 @@ class MonthlyFinancialReportController extends Controller
             ->first();
 
         if (! $report) {
-            $report = $this->findOrCreateReport($branchId, $month, $year);
+            $report = $this->findOrCreateReport(
+                $branchId,
+                $month,
+                $year,
+                $periodStart->toDateString(),
+                $periodEnd->toDateString()
+            );
             $report->load([
                 'branch',
                 'items' => fn ($q) => $q->orderByRaw('COALESCE(sort_order, 999999), id'),
@@ -202,12 +231,20 @@ class MonthlyFinancialReportController extends Controller
     public function exportExcel(Request $request): StreamedResponse
     {
         $branchId = (int) $request->integer('branch_id');
-        $month = (int) ($request->integer('month') ?: now()->month);
-        $year = (int) ($request->integer('year') ?: now()->year);
 
         if ($branchId <= 0) {
             abort(422, 'branch_id wajib diisi');
         }
+
+        [$periodStart, $periodEnd] = $this->resolvePeriodRange(
+            $request->input('period_start'),
+            $request->input('period_end'),
+            $request->filled('month') ? $request->integer('month') : null,
+            $request->filled('year') ? $request->integer('year') : null
+        );
+
+        $month = (int) $periodEnd->month;
+        $year  = (int) $periodEnd->year;
 
         $branch = Branch::findOrFail($branchId);
 
@@ -221,7 +258,13 @@ class MonthlyFinancialReportController extends Controller
             ->first();
 
         if (! $report) {
-            $report = $this->findOrCreateReport($branchId, $month, $year);
+            $report = $this->findOrCreateReport(
+                $branchId,
+                $month,
+                $year,
+                $periodStart->toDateString(),
+                $periodEnd->toDateString()
+            );
             $report->load([
                 'branch',
                 'items' => fn ($q) => $q->orderByRaw('COALESCE(sort_order, 999999), id'),
@@ -280,7 +323,6 @@ class MonthlyFinancialReportController extends Controller
             $row++;
         }
 
-        // Total row
         $sheetExpense->setCellValue('D' . $row, 'Total');
         $sheetExpense->setCellValue('E' . $row, $expenseTotal);
         $sheetExpense->getStyle('D' . $row . ':E' . $row)->getFont()->setBold(true);
@@ -357,28 +399,60 @@ class MonthlyFinancialReportController extends Controller
         $branches = Branch::orderBy('name')->get();
 
         $branchId = $request->integer('branch_id') ?: $branches->first()?->id;
-        $month = $request->integer('month') ?: now()->month;
-        $year = $request->integer('year') ?: now()->year;
+        $reqMonth = $request->filled('month') ? $request->integer('month') : null;
+        $reqYear  = $request->filled('year') ? $request->integer('year') : null;
+
+        [$periodStart, $periodEnd] = $this->resolvePeriodRange(
+            $request->input('period_start'),
+            $request->input('period_end'),
+            $reqMonth,
+            $reqYear
+        );
+
+        $month = (int) $periodEnd->month;
+        $year  = (int) $periodEnd->year;
 
         $report = null;
-        $pengeluaranList = collect();
-        $pengajuanList = collect();
-
         if ($branchId) {
             $report = MonthlyFinancialReport::with('branch')
                 ->where('branch_id', $branchId)
                 ->where('month', $month)
                 ->where('year', $year)
                 ->first();
+        }
 
+        $periodStartInput = $request->input('period_start')
+            ?: ($report?->period_start ? Carbon::parse($report->period_start)->toDateString() : $periodStart->toDateString());
+
+        $periodEndInput = $request->input('period_end')
+            ?: ($report?->period_end ? Carbon::parse($report->period_end)->toDateString() : $periodEnd->toDateString());
+
+        [$periodStart, $periodEnd] = $this->resolvePeriodRange(
+            $periodStartInput,
+            $periodEndInput,
+            null,
+            null
+        );
+
+        $startDate = $periodStart->copy()->startOfDay();
+        $endDate   = $periodEnd->copy()->endOfDay();
+        $startStr  = $periodStart->toDateString();
+        $endStr    = $periodEnd->toDateString();
+        $month     = (int) $periodEnd->month;
+        $year      = (int) $periodEnd->year;
+
+        $pengeluaranList = collect();
+        $pengajuanList = collect();
+
+        if ($branchId) {
             $pengeluaranList = Pengeluaran::query()
-                ->whereMonth('tanggal', $month)
-                ->whereYear('tanggal', $year)
+                ->whereBetween('tanggal', [$startDate, $endDate])
                 ->orderByDesc('tanggal')
                 ->orderByDesc('id')
                 ->get();
 
             $pengajuanList = Pengajuan::query()
+                ->whereBetween('tanggal', [$startDate, $endDate])
                 ->orderByDesc('tanggal')
                 ->orderByDesc('id')
                 ->get();
@@ -386,9 +460,11 @@ class MonthlyFinancialReportController extends Controller
 
         return Inertia::render('Pengeluaran/Index', [
             'filters' => [
-                'branch_id' => $branchId,
-                'month' => $month,
-                'year' => $year,
+                'branch_id'    => $branchId,
+                'period_start' => $startStr,
+                'period_end'   => $endStr,
+                'month'        => $month,
+                'year'         => $year,
             ],
             'branches' => $branches,
             'months' => collect(range(1, 12))->map(fn ($m) => [
@@ -399,22 +475,34 @@ class MonthlyFinancialReportController extends Controller
                 'value' => $y,
                 'label' => (string) $y,
             ])->values(),
-            'report' => $report,
+            'report' => $report ? array_merge($report->toArray(), [
+                'period_start' => $report->period_start
+                    ? Carbon::parse($report->period_start)->toDateString()
+                    : $startStr,
+                'period_end' => $report->period_end
+                    ? Carbon::parse($report->period_end)->toDateString()
+                    : $endStr,
+            ]) : [
+                'period_start' => $startStr,
+                'period_end'   => $endStr,
+            ],
             'pengeluaranList' => $pengeluaranList->all(),
-            'pengajuanList' => $pengajuanList->all(),
+            'pengajuanList'   => $pengajuanList->all(),
         ]);
     }
 
     public function storeExpense(Request $request)
     {
         $validated = $request->validate([
-            'branch_id' => ['required', 'integer', 'exists:branches,id'],
-            'month' => ['required', 'integer', 'between:1,12'],
-            'year' => ['required', 'integer', 'min:2000'],
-            'tanggal' => ['required', 'date'],
-            'kategori' => ['required', 'string', 'max:255'],
-            'keterangan' => ['required', 'string'],
-            'jumlah' => ['required'],
+            'branch_id'    => ['required', 'integer', 'exists:branches,id'],
+            'period_start' => ['nullable', 'date'],
+            'period_end'   => ['nullable', 'date', 'after_or_equal:period_start'],
+            'month'        => ['nullable', 'integer', 'between:1,12'],
+            'year'         => ['nullable', 'integer', 'min:2000'],
+            'tanggal'      => ['required', 'date'],
+            'kategori'     => ['required', 'string', 'max:255'],
+            'keterangan'   => ['required', 'string'],
+            'jumlah'       => ['required'],
         ]);
 
         $jumlah = $this->normalizeIdrAmount($validated['jumlah'] ?? null);
@@ -423,30 +511,37 @@ class MonthlyFinancialReportController extends Controller
         }
 
         Pengeluaran::create([
-            'tanggal' => $validated['tanggal'],
-            'kategori' => $validated['kategori'],
+            'tanggal'    => $validated['tanggal'],
+            'kategori'   => $validated['kategori'],
             'keterangan' => $validated['keterangan'],
-            'jumlah' => $jumlah,
+            'jumlah'     => $jumlah,
         ]);
 
-        return redirect()->route('pengeluaran.index', [
+        $redirectParams = array_filter([
+            'branch_id'    => (int) $validated['branch_id'],
+            'period_start' => $validated['period_start'] ?? null,
+            'period_end'   => $validated['period_end'] ?? null,
+            'month'        => isset($validated['month']) ? (int) $validated['month'] : null,
+            'year'         => isset($validated['year']) ? (int) $validated['year'] : null,
+        ], fn ($v) => $v !== null && $v !== '');
 
-            'branch_id' => (int) $validated['branch_id'],
-            'month' => (int) $validated['month'],
-            'year' => (int) $validated['year'],
-        ])->with('success', 'Pengeluaran berhasil ditambahkan.');
+        return redirect()
+            ->route('pengeluaran.index', $redirectParams)
+            ->with('success', 'Pengeluaran berhasil ditambahkan.');
     }
 
     public function storeProposal(Request $request)
     {
         $validated = $request->validate([
-            'branch_id' => ['required', 'integer', 'exists:branches,id'],
-            'month' => ['required', 'integer', 'between:1,12'],
-            'year' => ['required', 'integer', 'min:2000'],
-            'tanggal' => ['required', 'date'],
-            'keperluan' => ['required', 'string'],
-            'keterangan' => ['nullable', 'string'],
-            'jumlah' => ['required'],
+            'branch_id'    => ['required', 'integer', 'exists:branches,id'],
+            'period_start' => ['nullable', 'date'],
+            'period_end'   => ['nullable', 'date', 'after_or_equal:period_start'],
+            'month'        => ['nullable', 'integer', 'between:1,12'],
+            'year'         => ['nullable', 'integer', 'min:2000'],
+            'tanggal'      => ['required', 'date'],
+            'keperluan'    => ['required', 'string'],
+            'keterangan'   => ['nullable', 'string'],
+            'jumlah'       => ['required'],
         ]);
 
         $jumlah = $this->normalizeIdrAmount($validated['jumlah'] ?? null);
@@ -455,53 +550,76 @@ class MonthlyFinancialReportController extends Controller
         }
 
         Pengajuan::create([
-            'tanggal' => $validated['tanggal'],
-            'keperluan' => $validated['keperluan'],
+            'tanggal'    => $validated['tanggal'],
+            'keperluan'  => $validated['keperluan'],
             'keterangan' => $validated['keterangan'] ?? null,
-            'jumlah' => $jumlah,
-            'status' => 'Menunggu',
+            'jumlah'     => $jumlah,
+            'status'     => 'Menunggu',
         ]);
 
-        return redirect()->route('pengeluaran.index', [
-            'branch_id' => (int) $validated['branch_id'],
-            'month' => (int) $validated['month'],
-            'year' => (int) $validated['year'],
-        ])->with('success', 'Pengajuan berhasil ditambahkan.');
+        $redirectParams = array_filter([
+            'branch_id'    => (int) $validated['branch_id'],
+            'period_start' => $validated['period_start'] ?? null,
+            'period_end'   => $validated['period_end'] ?? null,
+            'month'        => isset($validated['month']) ? (int) $validated['month'] : null,
+            'year'         => isset($validated['year']) ? (int) $validated['year'] : null,
+        ], fn ($v) => $v !== null && $v !== '');
+
+        return redirect()
+            ->route('pengeluaran.index', $redirectParams)
+            ->with('success', 'Pengajuan berhasil ditambahkan.');
     }
 
     public function storeHeader(Request $request)
     {
         $validated = $request->validate([
-            'branch_id' => ['required', 'integer', 'exists:branches,id'],
-            'month' => ['required', 'integer', 'min:1', 'max:12'],
-            'year' => ['required', 'integer', 'min:2000'],
-            'employee_total' => ['nullable', 'integer', 'min:0'],
+            'branch_id'                  => ['required', 'integer', 'exists:branches,id'],
+            'period_start'               => ['nullable', 'date'],
+            'period_end'                 => ['nullable', 'date', 'after_or_equal:period_start'],
+            'month'                      => ['nullable', 'integer', 'min:1', 'max:12'],
+            'year'                       => ['nullable', 'integer', 'min:2000'],
+            'employee_total'             => ['nullable', 'integer', 'min:0'],
             'employee_contributor_total' => ['nullable', 'integer', 'min:0'],
-            'monthly_target_amount' => ['nullable', 'numeric', 'min:0'],
-            'opening_balance' => ['nullable', 'numeric'],
-            'central_fund_received' => ['nullable', 'numeric'],
-            'mandatory_amount' => ['nullable', 'numeric', 'min:0'],
-            'total_sent_amount' => ['nullable', 'numeric'],
-            'notes' => ['nullable', 'string'],
+            'monthly_target_amount'      => ['nullable', 'numeric', 'min:0'],
+            'opening_balance'            => ['nullable', 'numeric'],
+            'central_fund_received'      => ['nullable', 'numeric'],
+            'mandatory_amount'           => ['nullable', 'numeric', 'min:0'],
+            'total_sent_amount'          => ['nullable', 'numeric'],
+            'sunnah_amount'              => ['nullable', 'numeric', 'min:0'],
+            'notes'                      => ['nullable', 'string'],
         ]);
+
+        [$periodStart, $periodEnd] = $this->resolvePeriodRange(
+            $validated['period_start'] ?? null,
+            $validated['period_end'] ?? null,
+            isset($validated['month']) ? (int) $validated['month'] : null,
+            isset($validated['year']) ? (int) $validated['year'] : null
+        );
+
+        // Kunci 1 laporan per cabang per bulan berpatokan pada bulan & tahun dari period_end
+        $reportMonth = (int) $periodEnd->month;
+        $reportYear  = (int) $periodEnd->year;
 
         $report = MonthlyFinancialReport::updateOrCreate(
             [
-                'branch_id' => $validated['branch_id'],
-                'month' => $validated['month'],
-                'year' => $validated['year'],
+                'branch_id' => (int) $validated['branch_id'],
+                'month'     => $reportMonth,
+                'year'      => $reportYear,
             ],
             [
-                'employee_total' => (int) ($validated['employee_total'] ?? 0),
+                'period_start'               => $periodStart->toDateString(),
+                'period_end'                 => $periodEnd->toDateString(),
+                'employee_total'             => (int) ($validated['employee_total'] ?? 0),
                 'employee_contributor_total' => (int) ($validated['employee_contributor_total'] ?? 0),
-                'monthly_target_amount' => (float) ($validated['monthly_target_amount'] ?? 0),
-                'opening_balance' => (float) ($validated['opening_balance'] ?? 0),
-                'central_fund_received' => (float) ($validated['central_fund_received'] ?? 0),
-                'mandatory_amount' => (float) ($validated['mandatory_amount'] ?? 0),
-                'total_sent_amount' => (float) ($validated['total_sent_amount'] ?? 0),
-                'sent_date' => now()->toDateString(),
-                'notes' => $validated['notes'] ?? null,
-                'status' => 'draft',
+                'monthly_target_amount'      => (float) ($validated['monthly_target_amount'] ?? 0),
+                'opening_balance'            => (float) ($validated['opening_balance'] ?? 0),
+                'central_fund_received'      => (float) ($validated['central_fund_received'] ?? 0),
+                'mandatory_amount'           => (float) ($validated['mandatory_amount'] ?? 0),
+                'total_sent_amount'          => (float) ($validated['total_sent_amount'] ?? 0),
+                'sunnah_amount'              => (float) ($validated['sunnah_amount'] ?? 0),
+                'sent_date'                  => now()->toDateString(),
+                'notes'                      => $validated['notes'] ?? null,
+                'status'                     => 'draft',
             ]
         );
 
@@ -509,9 +627,11 @@ class MonthlyFinancialReportController extends Controller
         $report->recalculateClosingBalance();
 
         return redirect()->route('financial-reports.show', [
-            'branch_id' => $report->branch_id,
-            'month' => $report->month,
-            'year' => $report->year,
+            'branch_id'    => $report->branch_id,
+            'period_start' => $periodStart->toDateString(),
+            'period_end'   => $periodEnd->toDateString(),
+            'month'        => $report->month,
+            'year'         => $report->year,
         ]);
     }
 
@@ -547,12 +667,56 @@ class MonthlyFinancialReportController extends Controller
             ->with('success', 'Pengajuan berhasil dihapus.');
     }
 
-    private function findOrCreateReport(int $branchId, int $month, int $year): MonthlyFinancialReport
-    {
+    private function resolvePeriodRange(
+        ?string $startInput,
+        ?string $endInput,
+        ?int $month = null,
+        ?int $year = null
+    ): array {
+        $startClean = $startInput ? trim($startInput) : null;
+        $endClean   = $endInput ? trim($endInput) : null;
+
+        if ($startClean && $endClean) {
+            $start = Carbon::parse($startClean)->startOfDay();
+            $end   = Carbon::parse($endClean)->endOfDay();
+
+            if ($end->lt($start)) {
+                $end = $start->copy()->endOfDay();
+            }
+
+            return [$start, $end];
+        }
+
+        if ($month && $year) {
+            $end   = Carbon::createFromDate($year, $month, 20)->endOfDay();
+            $start = $end->copy()->subMonthNoOverflow()->day(21)->startOfDay();
+            return [$start, $end];
+        }
+
+        $today = Carbon::today();
+
+        if ($today->day <= 20) {
+            $end   = $today->copy()->day(20)->endOfDay();
+            $start = $today->copy()->subMonthNoOverflow()->day(21)->startOfDay();
+        } else {
+            $start = $today->copy()->day(21)->startOfDay();
+            $end   = $today->copy()->addMonthNoOverflow()->day(20)->endOfDay();
+        }
+
+        return [$start, $end];
+    }
+
+    private function findOrCreateReport(
+        int $branchId,
+        int $month,
+        int $year,
+        ?string $periodStartInput = null,
+        ?string $periodEndInput = null
+    ): MonthlyFinancialReport {
         $report = MonthlyFinancialReport::firstOrNew([
             'branch_id' => $branchId,
-            'month' => $month,
-            'year' => $year,
+            'month'     => $month,
+            'year'      => $year,
         ]);
 
         if ($report->exists) {
@@ -560,7 +724,7 @@ class MonthlyFinancialReportController extends Controller
         }
 
         $previousMonth = $month === 1 ? 12 : $month - 1;
-        $previousYear = $month === 1 ? $year - 1 : $year;
+        $previousYear  = $month === 1 ? $year - 1 : $year;
 
         $previousReport = MonthlyFinancialReport::query()
             ->where('branch_id', $branchId)
@@ -568,19 +732,28 @@ class MonthlyFinancialReportController extends Controller
             ->where('year', $previousYear)
             ->first();
 
+        [$periodStart, $periodEnd] = $this->resolvePeriodRange(
+            $periodStartInput,
+            $periodEndInput,
+            $month,
+            $year
+        );
+
         $report->fill([
-            'employee_total' => 0,
+            'period_start'               => $periodStart->toDateString(),
+            'period_end'                 => $periodEnd->toDateString(),
+            'employee_total'             => 0,
             'employee_contributor_total' => 0,
-            'monthly_target_amount' => 0,
-            'opening_balance' => (float) ($previousReport?->closing_balance ?? 0),
-            'central_fund_received' => 0,
-            'total_sent_amount' => 0,
-            'mandatory_amount' => 0,
-            'sunnah_amount' => 0,
-            'sent_date' => null,
-            'closing_balance' => (float) ($previousReport?->closing_balance ?? 0),
-            'status' => 'draft',
-            'is_locked' => false,
+            'monthly_target_amount'      => 0,
+            'opening_balance'            => (float) ($previousReport?->closing_balance ?? 0),
+            'central_fund_received'      => 0,
+            'total_sent_amount'          => 0,
+            'mandatory_amount'           => 0,
+            'sunnah_amount'              => 0,
+            'sent_date'                  => null,
+            'closing_balance'            => (float) ($previousReport?->closing_balance ?? 0),
+            'status'                     => 'draft',
+            'is_locked'                  => false,
         ]);
 
         $report->save();
@@ -592,9 +765,15 @@ class MonthlyFinancialReportController extends Controller
     {
         $report->items()->delete();
 
+        [$periodStart, $periodEnd] = $this->resolvePeriodRange(
+            $report->period_start ? Carbon::parse($report->period_start)->toDateString() : null,
+            $report->period_end ? Carbon::parse($report->period_end)->toDateString() : null,
+            (int) $report->month,
+            (int) $report->year
+        );
+
         $expenses = Pengeluaran::query()
-            ->whereMonth('tanggal', $report->month)
-            ->whereYear('tanggal', $report->year)
+            ->whereBetween('tanggal', [$periodStart->copy()->startOfDay(), $periodEnd->copy()->endOfDay()])
             ->orderBy('tanggal')
             ->orderBy('id')
             ->get();
@@ -602,17 +781,18 @@ class MonthlyFinancialReportController extends Controller
         foreach ($expenses as $expense) {
             MonthlyFinancialReportItem::create([
                 'monthly_financial_report_id' => $report->id,
-                'type' => 'expense',
-                'entry_date' => $expense->tanggal,
-                'target_month' => null,
-                'target_year' => null,
-                'category' => $expense->kategori,
-                'description' => $expense->keterangan,
-                'amount' => $expense->jumlah,
+                'type'                        => 'expense',
+                'entry_date'                  => $expense->tanggal,
+                'target_month'                => null,
+                'target_year'                 => null,
+                'category'                    => $expense->kategori,
+                'description'                 => $expense->keterangan,
+                'amount'                      => $expense->jumlah,
             ]);
         }
 
         $proposals = Pengajuan::query()
+            ->whereBetween('tanggal', [$periodStart->copy()->startOfDay(), $periodEnd->copy()->endOfDay()])
             ->orderBy('tanggal')
             ->orderBy('id')
             ->get();
@@ -622,13 +802,13 @@ class MonthlyFinancialReportController extends Controller
 
             MonthlyFinancialReportItem::create([
                 'monthly_financial_report_id' => $report->id,
-                'type' => 'proposal',
-                'entry_date' => $proposal->tanggal,
-                'target_month' => $tanggal->month,
-                'target_year' => $tanggal->year,
-                'category' => null,
-                'description' => $proposal->keperluan,
-                'amount' => $proposal->jumlah,
+                'type'                        => 'proposal',
+                'entry_date'                  => $proposal->tanggal,
+                'target_month'                => $tanggal->month,
+                'target_year'                 => $tanggal->year,
+                'category'                    => $proposal->keperluan,
+                'description'                 => $proposal->keterangan ?: '-',
+                'amount'                      => $proposal->jumlah,
             ]);
         }
     }
@@ -644,7 +824,6 @@ class MonthlyFinancialReportController extends Controller
             return 0;
         }
 
-        // Handle common thousand separators for IDR input, e.g. "400.000" or "1.234.567"
         if (preg_match('/^\d{1,3}(\.\d{3})+$/', $raw)) {
             return (float) str_replace('.', '', $raw);
         }
@@ -653,7 +832,6 @@ class MonthlyFinancialReportController extends Controller
             return (float) str_replace(',', '', $raw);
         }
 
-        // If comma is used as decimal separator (e.g. "10,5"), convert to dot.
         if (str_contains($raw, ',') && ! str_contains($raw, '.')) {
             $raw = str_replace(',', '.', $raw);
         }
