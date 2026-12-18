@@ -490,20 +490,43 @@ private function buildDetailPayload(Request $request): array
         ])
         ->all();
 
-    $pengajuanList = Pengajuan::query()
-        ->whereBetween('tanggal', [$startDate, $endDate])
-        ->orderBy('tanggal')
-        ->orderBy('id')
-        ->get()
-        ->map(fn ($item) => [
-            'id'         => $item->id,
-            'tanggal'    => $this->formatDateString($item->tanggal),
-            'keperluan'  => $item->keperluan,
-            'keterangan' => $item->keterangan,
-            'status'     => $item->status,
-            'jumlah'     => (float) $item->jumlah,
-        ])
-        ->all();
+    // $pengajuanList = Pengajuan::query()
+    //     ->whereBetween('tanggal', [$startDate, $endDate])
+    //     ->orderBy('tanggal')
+    //     ->orderBy('id')
+    //     ->get()
+    //     ->map(fn ($item) => [
+    //         'id'         => $item->id,
+    //         'tanggal'    => $this->formatDateString($item->tanggal),
+    //         'keperluan'  => $item->keperluan,
+    //         'keterangan' => $item->keterangan,
+    //         'status'     => $item->status,
+    //         'jumlah'     => (float) $item->jumlah,
+    //     ])
+    //     ->all();
+    $pengajuanQuery = Pengajuan::query();
+
+if (!empty($branchId) && Schema::hasColumn('pengajuans', 'branch_id')) {
+    $pengajuanQuery->where(function ($q) use ($branchId) {
+        $q->where('branch_id', $branchId)
+            ->orWhereNull('branch_id');
+    });
+}
+
+$pengajuanList = $pengajuanQuery
+    ->orderByDesc('tanggal')
+    ->orderByDesc('id')
+    ->get()
+    ->map(fn ($item) => [
+        'id'         => $item->id,
+        'tanggal'    => $this->formatDateString($item->tanggal),
+        'keperluan'  => $item->keperluan,
+        'keterangan' => $item->keterangan,
+        'status'     => $item->status,
+        'jumlah'     => (float) $item->jumlah,
+    ])
+    ->all();
+
 
         //Blok tunggakan
         $arrearsRows = DB::table('bill_items')

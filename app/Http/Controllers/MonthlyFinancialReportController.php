@@ -15,6 +15,7 @@ use Inertia\Response;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Symfony\Component\HttpFoundation\StreamedResponse;
+use Illuminate\Support\Facades\Schema;
 
 class MonthlyFinancialReportController extends Controller
 {
@@ -123,11 +124,25 @@ class MonthlyFinancialReportController extends Controller
                 ->orderBy('id')
                 ->get();
 
-            $proposals = Pengajuan::query()
-                ->whereBetween('tanggal', [$startDate, $endDate])
+            // $proposals = Pengajuan::query()
+            //     ->whereBetween('tanggal', [$startDate, $endDate])
+            //     ->orderByDesc('tanggal')
+            //     ->orderByDesc('id')
+            //     ->get();
+            $proposalQuery = Pengajuan::query();
+
+            if (Schema::hasColumn('pengajuans', 'branch_id')) {
+                $proposalQuery->where(function ($q) use ($branchId) {
+                    $q->where('branch_id', $branchId)
+                        ->orWhereNull('branch_id');
+                });
+            }
+
+            $proposals = $proposalQuery
                 ->orderByDesc('tanggal')
                 ->orderByDesc('id')
                 ->get();
+
 
             $summary = [
                 'employee_total' => $employeeTotal,
@@ -445,18 +460,26 @@ class MonthlyFinancialReportController extends Controller
         $pengajuanList = collect();
 
         if ($branchId) {
-            $pengeluaranList = Pengeluaran::query()
-                ->whereBetween('tanggal', [$startDate, $endDate])
-                ->orderByDesc('tanggal')
-                ->orderByDesc('id')
-                ->get();
+    $pengeluaranList = Pengeluaran::query()
+        ->whereBetween('tanggal', [$startDate, $endDate])
+        ->orderByDesc('tanggal')
+        ->orderByDesc('id')
+        ->get();
 
-            $pengajuanList = Pengajuan::query()
-                ->whereBetween('tanggal', [$startDate, $endDate])
-                ->orderByDesc('tanggal')
-                ->orderByDesc('id')
-                ->get();
-        }
+    $pengajuanQuery = Pengajuan::query();
+
+    if (Schema::hasColumn('pengajuans', 'branch_id')) {
+        $pengajuanQuery->where(function ($q) use ($branchId) {
+            $q->where('branch_id', $branchId)
+                ->orWhereNull('branch_id');
+        });
+    }
+
+    $pengajuanList = $pengajuanQuery
+        ->orderByDesc('tanggal')
+        ->orderByDesc('id')
+        ->get();
+}
 
         return Inertia::render('Pengeluaran/Index', [
             'filters' => [
