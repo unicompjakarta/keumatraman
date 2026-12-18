@@ -207,6 +207,37 @@ function deletePengajuan(item) {
     preserveScroll: true,
   })
 }
+
+const monthNamesId = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+]
+
+function extractMonthName(value) {
+  if (!value) return ''
+
+  // Jika format YYYY-MM atau YYYY-MM-DD, ambil bulan langsung agar aman dari timezone
+  const match = String(value).match(/^(\d{4})-(\d{1,2})/)
+  if (match) {
+    const monthIndex = Number(match[2]) - 1
+    return monthNamesId[monthIndex] || ''
+  }
+
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return ''
+  return monthNamesId[parsed.getMonth()] || ''
+}
+
+const proposalPeriodMonthLabel = computed(() => {
+  const sourceDate =
+    activePeriodEnd.value ||
+    activePeriodStart.value ||
+    proposalItems.value?.[0]?.tanggal ||
+    ''
+
+  return extractMonthName(sourceDate)
+})
+
 </script>
 
 
@@ -430,61 +461,58 @@ function deletePengajuan(item) {
       </div>
 
       <div class="bg-white rounded-xl shadow overflow-hidden">
-        <div class="px-4 py-3 border-b flex items-center justify-between">
-          <h3 class="font-bold text-blue-600">Daftar Pengajuan Dana</h3>
-          <span class="text-xs text-gray-500">{{ proposalItems.length }} item</span>
-        </div>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm">
-            <thead class="bg-slate-100">
-              <tr>
-                <th class="p-3 text-left">No</th>
-                <th class="p-3 text-left">Periode</th>
-                <th class="p-3 text-left">Kategori</th>
-                <th class="p-3 text-left">Keterangan</th>
-                <!-- <th class="p-3 text-left">Status</th> -->
-                <th class="p-3 text-right">Jumlah</th>
-                <th class="p-3 text-right">Aksi</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="(item, index) in proposalItems" :key="item.id" class="border-t">
-                <td class="p-3">{{ index + 1 }}</td>
-                <td class="p-3 whitespace-nowrap">
-                  {{
-                    activePeriodStart || activePeriodEnd
-                      ? formatPeriodRange(activePeriodStart, activePeriodEnd)
-                      : formatDate(item.tanggal)
-                  }}
-                </td>
-                <td class="p-3 whitespace-nowrap">{{ item.keperluan }}</td>
-                <td class="p-3">{{ item.keterangan || '-' }}</td>
-                <!-- <td class="p-3">{{ item.status }}</td> -->
-                <td class="p-3 text-right tabular-nums whitespace-nowrap">{{ formatRupiah(item.jumlah) }}</td>
-                <td class="p-3 text-right whitespace-nowrap">
-                  <button
-                    type="button"
-                    class="px-3 py-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700"
-                    @click="deletePengajuan(item)"
-                  >
-                    Delete
-                  </button>
-                </td>
-              </tr>
-              <tr v-if="proposalItems.length === 0">
-                <td colspan="6" class="p-4 text-center text-gray-500">Belum ada data pengajuan pada periode ini</td>
-              </tr>
-            </tbody>
-            <tfoot v-if="proposalItems.length > 0" class="bg-slate-50 border-t">
-              <tr>
-                <td colspan="4" class="p-3 text-right font-semibold text-gray-700">Total Pengajuan</td>
-                <td class="p-3 text-right font-bold text-blue-600 tabular-nums">{{ formatRupiah(proposalTotal) }}</td>
-                <td></td>
-              </tr>
-            </tfoot>
-          </table>
-        </div>
-      </div>
-    </div>
+  <div class="px-4 py-3 border-b flex items-center justify-between">
+    <h3 class="font-bold text-blue-600">
+      Daftar Pengajuan Dana
+      <span v-if="proposalPeriodMonthLabel" class="text-slate-600 font-semibold">
+        — {{ proposalPeriodMonthLabel }}
+      </span>
+    </h3>
+    <span class="text-xs text-gray-500">{{ proposalItems.length }} item</span>
+  </div>
+  <div class="overflow-x-auto">
+    <table class="w-full text-sm">
+      <thead class="bg-slate-100">
+        <tr>
+          <th class="p-3 text-left">No</th>
+          <th class="p-3 text-left">Kategori</th>
+          <th class="p-3 text-left">Keterangan</th>
+          <!-- <th class="p-3 text-left">Status</th> -->
+          <th class="p-3 text-right">Jumlah</th>
+          <th class="p-3 text-right">Aksi</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr v-for="(item, index) in proposalItems" :key="item.id" class="border-t">
+          <td class="p-3">{{ index + 1 }}</td>
+          <td class="p-3 whitespace-nowrap">{{ item.keperluan }}</td>
+          <td class="p-3">{{ item.keterangan || '-' }}</td>
+          <!-- <td class="p-3">{{ item.status }}</td> -->
+          <td class="p-3 text-right tabular-nums whitespace-nowrap">{{ formatRupiah(item.jumlah) }}</td>
+          <td class="p-3 text-right whitespace-nowrap">
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded-lg bg-red-600 text-white hover:bg-red-700"
+              @click="deletePengajuan(item)"
+            >
+              Delete
+            </button>
+          </td>
+        </tr>
+        <tr v-if="proposalItems.length === 0">
+          <td colspan="5" class="p-4 text-center text-gray-500">Belum ada data pengajuan pada periode ini</td>
+        </tr>
+      </tbody>
+      <tfoot v-if="proposalItems.length > 0" class="bg-slate-50 border-t">
+        <tr>
+          <td colspan="3" class="p-3 text-right font-semibold text-gray-700">Total Pengajuan</td>
+          <td class="p-3 text-right font-bold text-blue-600 tabular-nums">{{ formatRupiah(proposalTotal) }}</td>
+          <td></td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+</div>
   </AppLayout>
 </template>

@@ -48,17 +48,29 @@ class DashboardController extends Controller
     $products = Product::all()->keyBy('name');
 
     // 2. Ambil data bills yang sudah ada di database untuk bulan & tahun tersebut (READ-ONLY)
+    // $existingBills = Bill::with([
+    //         'student.pic',
+    //         'items.product',
+    //         'payments.paymentMethod',
+    //         'payments.items.billItem.product',
+    //     ])
+    //     ->where('month', $month)
+    //     ->where('year', $year)
+    //     ->where('is_excluded', false)
+    //     ->get()
+    //     ->keyBy('student_id');
     $existingBills = Bill::with([
-            'student.pic',
-            'items.product',
-            'payments.paymentMethod',
-            'payments.items.billItem.product',
-        ])
-        ->where('month', $month)
-        ->where('year', $year)
-        ->where('is_excluded', false)
-        ->get()
-        ->keyBy('student_id');
+        'student.pic',
+        'items.product',
+        'payments.paymentMethod',
+        'payments.items.billItem.product',
+    ])
+    ->where('month', $month)
+    ->where('year', $year)
+    ->where('is_excluded', false)
+    ->whereHas('student', fn ($q) => $q->where('is_active', true))
+    ->get()
+    ->keyBy('student_id');
 
         // 2. Ambil ID siswa yang sudah di-exclude pada bulan & tahun ini agar tidak dimunculkan secara virtual
     $excludedStudentIds = Bill::where('month', $month)
@@ -150,45 +162,90 @@ $filteredStudents = $students->reject(function ($student) use ($excludedStudentI
     })->values();
 
     // 4. Filter status di level collection jika ada pencarian status
-    if (in_array($status, ['belum_bayar', 'partial', 'lunas'], true)) {
-        $bills = $bills->filter(function ($bill) use ($status) {
-            $totalAmount = $bill->total_amount ?? 0;
-            $totalPaid = $bill->total_paid ?? 0;
+    // if (in_array($status, ['belum_bayar', 'partial', 'lunas'], true)) {
+    //     $bills = $bills->filter(function ($bill) use ($status) {
+    //         $totalAmount = $bill->total_amount ?? 0;
+    //         $totalPaid = $bill->total_paid ?? 0;
 
-            if ($status === 'belum_bayar') {
-                return $totalPaid <= 0;
-            } elseif ($status === 'lunas') {
-                return $totalPaid >= $totalAmount && $totalAmount > 0;
-            } else {
-                return $totalPaid > 0 && $totalPaid < $totalAmount;
-            }
-        })->values();
-    }
+    //         if ($status === 'belum_bayar') {
+    //             return $totalPaid <= 0;
+    //         } elseif ($status === 'lunas') {
+    //             return $totalPaid >= $totalAmount && $totalAmount > 0;
+    //         } else {
+    //             return $totalPaid > 0 && $totalPaid < $totalAmount;
+    //         }
+    //     })->values();
+    // }
 
-    $summaryBills = Bill::with(['student.pic', 'items.product'])
-        ->where('month', $month)
-        ->where('year', $year)
-        ->where('is_excluded', false)
-        ->get();
+    // $summaryBills = Bill::with(['student.pic', 'items.product'])
+    //     ->where('month', $month)
+    //     ->where('year', $year)
+    //     ->where('is_excluded', false)
+    //     ->get();
+    // 4. Filter status di level collection jika ada pencarian status
+if ($status === 'talangan') {
+    $bills = $bills->filter(function ($bill) {
+        return collect($bill->payments ?? [])->contains(
+            fn ($p) => (bool) (data_get($p, 'is_talangan', false))
+        );
+    })->values();
+} elseif (in_array($status, ['belum_bayar', 'partial', 'lunas'], true)) {
+    $bills = $bills->filter(function ($bill) use ($status) {
+        $totalAmount = $bill->total_amount ?? 0;
+        $totalPaid = $bill->total_paid ?? 0;
+
+        if ($status === 'belum_bayar') {
+            return $totalPaid <= 0;
+        } elseif ($status === 'lunas') {
+            return $totalPaid >= $totalAmount && $totalAmount > 0;
+        } else {
+            return $totalPaid > 0 && $totalPaid < $totalAmount;
+        }
+    })->values();
+}
+
+$summaryBills = Bill::with(['student.pic', 'items.product', 'payments'])
+    ->where('month', $month)
+    ->where('year', $year)
+    ->where('is_excluded', false)
+    ->whereHas('student', fn ($q) => $q->where('is_active', true))
+    ->get();
+
 
 
 
     $component = $this->isMobileRequest($r) ? 'Dashboardmobile' : 'Dashboard';
 
+    // return Inertia::render($component, [
+    //     'bills'          => $bills,
+    //     'summaryBills'   => $summaryBills,
+    //     'students'       => Student::select('id', 'name')->get(),
+    //     'picOptions'     => Student::select('id', 'name', 'phone')
+    //         ->whereNotNull('name')
+    //         ->where('name', '!=', '')
+    //         ->orderBy('name')
+    //         ->get()
+    //         ->unique(fn($s) => mb_strtolower(trim($s->name)))
+    //         ->values(),
+    //     'paymentMethods' => PaymentMethod::select('id', 'name')->get(),
+    //     'filter'         => compact('month', 'year', 'q', 'status')
+    // ]);
     return Inertia::render($component, [
-        'bills'          => $bills,
-        'summaryBills'   => $summaryBills,
-        'students'       => Student::select('id', 'name')->get(),
-        'picOptions'     => Student::select('id', 'name', 'phone')
-            ->whereNotNull('name')
-            ->where('name', '!=', '')
-            ->orderBy('name')
-            ->get()
-            ->unique(fn($s) => mb_strtolower(trim($s->name)))
-            ->values(),
-        'paymentMethods' => PaymentMethod::select('id', 'name')->get(),
-        'filter'         => compact('month', 'year', 'q', 'status')
-    ]);
+    'bills'          => $bills,
+    'summaryBills'   => $summaryBills,
+    'students'       => Student::select('id', 'name')->where('is_active', true)->get(),
+    'picOptions'     => Student::select('id', 'name', 'phone')
+        ->where('is_active', true)
+        ->whereNotNull('name')
+        ->where('name', '!=', '')
+        ->orderBy('name')
+        ->get()
+        ->unique(fn ($s) => mb_strtolower(trim($s->name)))
+        ->values(),
+    'paymentMethods' => PaymentMethod::select('id', 'name')->get(),
+    'filter'         => compact('month', 'year', 'q', 'status'),
+]);
+
 }
 
     //Endpoint Multi Payment
@@ -210,143 +267,189 @@ $filteredStudents = $students->reject(function ($student) use ($excludedStudentI
         ]);
     }
 
-    // public function excludeBill(Bill $bill)
-    // {
-    //     $bill->update(['is_excluded' => true]);
 
-    //     return response()->json([
-    //         'message' => 'Siswa berhasil dihapus dari daftar tagihan bulan ini.',
-    //     ]);
-    // }
-    public function excludeBill(Bill $bill)
+//     public function excludeBill(Bill $bill)
+// {
+//     // Nonaktifkan siswanya langsung
+//     $bill->student()->update(['is_active' => false]);
+
+//     // Atau set is_excluded di bill jika diperlukan, tapi menonaktifkan student lebih general
+//     $bill->update(['is_excluded' => true]);
+
+//     return response()->json([
+//         'message' => 'Siswa berhasil dinonaktifkan dari seluruh daftar tagihan.'
+//     ]);
+// }
+public function excludeBill(Request $request, ?Bill $bill = null)
 {
-    // Nonaktifkan siswanya langsung
-    $bill->student()->update(['is_active' => false]);
+    $student = $bill?->student;
 
-    // Atau set is_excluded di bill jika diperlukan, tapi menonaktifkan student lebih general
-    $bill->update(['is_excluded' => true]);
+    if (! $student && $request->filled('student_id')) {
+        $student = Student::find($request->integer('student_id'));
+    }
+
+    if (! $student) {
+        return response()->json([
+            'message' => 'Data siswa tidak ditemukan.',
+        ], 404);
+    }
+
+    DB::transaction(function () use ($student, $bill) {
+        $student->update(['is_active' => false]);
+
+        if ($bill) {
+            $bill->update(['is_excluded' => true]);
+        }
+    });
 
     return response()->json([
-        'message' => 'Siswa berhasil dinonaktifkan dari seluruh daftar tagihan.'
+        'message' => 'Siswa berhasil dinonaktifkan dari seluruh daftar tagihan.',
     ]);
 }
 
+
     public function exportXls(Request $request): StreamedResponse
-    {
-        $month = (int) ($request->month ?? now()->month);
-        $year = (int) ($request->year ?? now()->year);
-        $q = trim((string) ($request->q ?? ''));
-        $status = trim((string) ($request->status ?? ''));
+{
+    $month = (int) ($request->month ?? now()->month);
+    $year = (int) ($request->year ?? now()->year);
+    $q = trim((string) ($request->q ?? ''));
+    $status = strtolower(trim((string) ($request->status ?? '')));
 
-        $query = Bill::with(['student.pic', 'items.product'])
-            ->where('month', $month)
-            ->where('year', $year)
-            ->where('is_excluded', false)
-            ->orderBy('student_id');
+    $query = Bill::with(['student.pic', 'items.product', 'payments'])
+        ->where('month', $month)
+        ->where('year', $year)
+        ->where('is_excluded', false)
+        ->whereHas('student', function ($sq) use ($q) {
+            $sq->where('is_active', true);
 
-        if ($q !== '') {
-            $query->whereHas('student', function ($qq) use ($q) {
-                $qq->where('name', 'like', '%' . $q . '%');
-            });
-        }
-
-        if (in_array($status, ['belum_bayar', 'partial', 'lunas'], true)) {
-            if ($status === 'belum_bayar') {
-                $query->where('total_paid', '<=', 0);
-            } elseif ($status === 'lunas') {
-                $query->whereColumn('total_paid', '>=', 'total_amount');
-            } else {
-                $query->where('total_paid', '>', 0)
-                    ->whereColumn('total_paid', '<', 'total_amount');
+            if ($q !== '') {
+                $sq->where('name', 'like', '%' . $q . '%');
             }
-        }
+        })
+        ->orderBy('student_id');
 
-        $bills = $query->get();
-
-        $spreadsheet = new Spreadsheet();
-        $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Export');
-
-        $headers = [
-            'NO',
-            'Bulan',
-            'Nama',
-            'Infak',
-            'Status Bayar Infak',
-            'Media',
-            'Status Bayar Media',
-            'Tabloid',
-            'Status Bayar Tabloid',
-            'PIC',
-        ];
-
-        $sheet->fromArray($headers, null, 'A1', true);
-        $sheet->getStyle('A1:J1')->getFont()->setBold(true);
-        $sheet->getStyle('A1:J1')->getFill()
-            ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
-            ->getStartColor()->setARGB('FFE5E7EB');
-
-        $row = 2;
-        $no = 1;
-
-        foreach ($bills as $bill) {
-            $items = collect($bill->items ?? []);
-
-            $getItemByName = function (string $name) use ($items) {
-                return $items->first(function ($it) use ($name) {
-                    return strtolower((string) ($it->product->name ?? '')) === strtolower($name);
-                });
-            };
-
-            $infak = $getItemByName('infak');
-            $media = $getItemByName('media');
-            $tabloid = $getItemByName('tabloid');
-
-            $statusItem = function ($item) {
-                if (! $item) return 'Belum Ada';
-                $subtotal = (float) ($item->subtotal ?? 0);
-                $paid = (float) ($item->paid_amount ?? 0);
-                if ($subtotal <= 0) return 'Belum Ada';
-                if ($paid <= 0) return 'Belum Bayar';
-                if ($paid >= $subtotal) return 'Lunas';
-                return 'Partial';
-            };
-
-            $sheet->fromArray([
-                $no++,
-                sprintf('%02d/%d', $month, $year),
-                $bill->student->name ?? '-',
-                (float) ($infak->subtotal ?? 0),
-                $statusItem($infak),
-                (float) ($media->subtotal ?? 0),
-                $statusItem($media),
-                (float) ($tabloid->subtotal ?? 0),
-                $statusItem($tabloid),
-                $bill->student->pic->name ?? '-',
-            ], null, 'A' . $row, true);
-
-            $row++;
-        }
-
-        if ($row > 2) {
-            $sheet->getStyle('D2:D' . ($row - 1))->getNumberFormat()->setFormatCode('#,##0');
-            $sheet->getStyle('F2:F' . ($row - 1))->getNumberFormat()->setFormatCode('#,##0');
-            $sheet->getStyle('H2:H' . ($row - 1))->getNumberFormat()->setFormatCode('#,##0');
-        }
-
-        foreach (range('A', 'J') as $col) {
-            $sheet->getColumnDimension($col)->setAutoSize(true);
-        }
-
-        $filename = sprintf('export-dashboard-%02d-%d.xlsx', $month, $year);
-
-        return response()->streamDownload(function () use ($spreadsheet) {
-            $writer = new Xlsx($spreadsheet);
-            $writer->save('php://output');
-        }, $filename, [
-            'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-        ]);
+    if ($status === 'belum_bayar') {
+        $query->where('total_paid', '<=', 0);
+    } elseif ($status === 'lunas') {
+        $query->whereColumn('total_paid', '>=', 'total_amount');
+    } elseif ($status === 'partial') {
+        $query->where('total_paid', '>', 0)
+            ->whereColumn('total_paid', '<', 'total_amount');
+    } elseif ($status === 'talangan') {
+        $query->whereHas('payments', function ($pq) {
+            $pq->where('is_talangan', true);
+        });
     }
+
+    $bills = $query->get();
+
+    $spreadsheet = new Spreadsheet();
+    $sheet = $spreadsheet->getActiveSheet();
+    $sheet->setTitle('Export');
+
+    $headers = [
+        'NO',
+        'Bulan',
+        'Nama',
+        'Infak',
+        'Status Bayar Infak',
+        'Media',
+        'Status Bayar Media',
+        'Tabloid',
+        'Status Bayar Tabloid',
+        'PIC',
+        'Talangan',
+        'Catatan',
+    ];
+
+    $sheet->fromArray($headers, null, 'A1', true);
+    $sheet->getStyle('A1:L1')->getFont()->setBold(true);
+    $sheet->getStyle('A1:L1')->getFill()
+        ->setFillType(\PhpOffice\PhpSpreadsheet\Style\Fill::FILL_SOLID)
+        ->getStartColor()->setARGB('FFE5E7EB');
+
+    $row = 2;
+    $no = 1;
+    $periode = sprintf('%02d/%d', $month, $year);
+
+    $statusItem = static function ($item): string {
+        if (! $item) {
+            return 'Belum Ada';
+        }
+        $subtotal = (float) ($item->subtotal ?? 0);
+        $paid = (float) ($item->paid_amount ?? 0);
+
+        if ($subtotal <= 0) {
+            return 'Belum Ada';
+        }
+        if ($paid <= 0) {
+            return 'Belum Bayar';
+        }
+        if ($paid >= $subtotal) {
+            return 'Lunas';
+        }
+        return 'Partial';
+    };
+
+    foreach ($bills as $bill) {
+        $items = collect($bill->items ?? []);
+        $payments = collect($bill->payments ?? []);
+
+        $getItem = static fn (string $name) => $items->first(
+            fn ($it) => strtolower((string) ($it->product->name ?? '')) === strtolower($name)
+        );
+
+        $infak = $getItem('infak');
+        $media = $getItem('media');
+        $tabloid = $getItem('tabloid');
+
+        $isTalangan = $payments->contains(fn ($p) => (bool) ($p->is_talangan ?? false));
+        $notes = $payments
+            ->pluck('note')
+            ->filter(fn ($n) => trim((string) $n) !== '')
+            ->implode(' | ');
+
+        $sheet->fromArray([
+            $no++,
+            $periode,
+            $bill->student->name ?? '-',
+            (float) ($infak->subtotal ?? 0),
+            $statusItem($infak),
+            (float) ($media->subtotal ?? 0),
+            $statusItem($media),
+            (float) ($tabloid->subtotal ?? 0),
+            $statusItem($tabloid),
+            $bill->student->pic->name ?? '-',
+            $isTalangan ? 'TALANGAN' : '-',
+            $notes !== '' ? $notes : '-',
+        ], null, 'A' . $row, true);
+
+        $row++;
+    }
+
+    if ($row > 2) {
+        $lastRow = $row - 1;
+        foreach (['D', 'F', 'H'] as $col) {
+            $sheet->getStyle("{$col}2:{$col}{$lastRow}")
+                ->getNumberFormat()
+                ->setFormatCode('#,##0');
+        }
+    }
+
+    foreach (range('A', 'L') as $col) {
+        $sheet->getColumnDimension($col)->setAutoSize(true);
+    }
+
+    $filename = sprintf('export-dashboard-%02d-%d.xlsx', $month, $year);
+
+    return response()->streamDownload(function () use ($spreadsheet) {
+        $writer = new Xlsx($spreadsheet);
+        $writer->save('php://output');
+    }, $filename, [
+        'Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ]);
+}
+
 
 
 

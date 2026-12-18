@@ -35,14 +35,14 @@ Route::get('/dashboard/export-xls', [DashboardController::class, 'exportXls'])
     ->name('dashboard.export-xls');
 
      //ini yang baru
-Route::delete('/bills/exclude-virtual', [DashboardController::class, 'excludeVirtualBill'])
-    ->middleware(['auth', 'verified'])
-    ->name('bills.exclude-virtual');
+     Route::delete('/bills/exclude-virtual', [DashboardController::class, 'excludeBill'])
+     ->middleware(['auth', 'verified'])
+     ->name('bills.exclude-virtual');
 
-    //ini dirubah
-Route::delete('/bills/{bill}', [DashboardController::class, 'excludeBill'])
-    ->middleware(['auth', 'verified'])
-    ->name('bills.exclude');
+ Route::delete('/bills/{bill}', [DashboardController::class, 'excludeBill'])
+     ->middleware(['auth', 'verified'])
+     ->name('bills.exclude');
+
 
 
 

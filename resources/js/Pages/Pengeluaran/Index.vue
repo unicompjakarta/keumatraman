@@ -462,6 +462,37 @@ function deletePengajuan(item) {
     preserveScroll: true,
   })
 }
+const monthNamesId = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+]
+
+function extractMonthYear(value) {
+  if (!value) return ''
+
+  // Format YYYY-MM atau YYYY-MM-DD (aman dari selisih timezone)
+  const match = String(value).match(/^(\d{4})-(\d{1,2})/)
+  if (match) {
+    const year = match[1]
+    const monthName = monthNamesId[Number(match[2]) - 1]
+    return monthName ? `${monthName} ${year}` : year
+  }
+
+  const parsed = new Date(value)
+  if (Number.isNaN(parsed.getTime())) return ''
+  return `${monthNamesId[parsed.getMonth()]} ${parsed.getFullYear()}`
+}
+
+const pengajuanPeriodLabel = computed(() => {
+  const sourceDate =
+    activePeriodEnd.value ||
+    activePeriodStart.value ||
+    pengajuanList.value?.[0]?.tanggal ||
+    ''
+
+  return extractMonthYear(sourceDate)
+})
+
 </script>
 
 
@@ -810,84 +841,80 @@ function deletePengajuan(item) {
 
     <!-- TABEL PENGAJUAN -->
     <div class="bg-white rounded-2xl shadow-sm border border-gray-200 p-6">
-      <div class="flex items-center justify-between mb-4">
-        <h2 class="text-lg font-semibold text-gray-900">Data Pengajuan</h2>
-        <span class="text-xs font-medium text-gray-500">
-          {{ pengajuanList.length }} item
-        </span>
-      </div>
+  <div class="flex items-center justify-between mb-4">
+    <h2 class="text-lg font-semibold text-gray-900">
+      Data Pengajuan
+      <span v-if="pengajuanPeriodLabel" class="text-gray-600 font-medium">
+        — {{ pengajuanPeriodLabel }}
+      </span>
+    </h2>
+    <span class="text-xs font-medium text-gray-500">
+      {{ pengajuanList.length }} item
+    </span>
+  </div>
 
-      <div class="overflow-x-auto">
-        <table class="min-w-full border border-gray-200 rounded-lg overflow-hidden">
-          <thead class="bg-gray-50">
-            <tr>
-              <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
-                Periode
-              </th>
-              <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
-                Keperluan
-              </th>
-              <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
-                Keterangan
-              </th>
-              <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-600">
-                Jumlah
-              </th>
-              <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-600">
-                Aksi
-              </th>
-            </tr>
-          </thead>
+  <div class="overflow-x-auto">
+    <table class="min-w-full border border-gray-200 rounded-lg overflow-hidden">
+      <thead class="bg-gray-50">
+        <tr>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
+            Keperluan
+          </th>
+          <th class="px-4 py-3 text-left text-xs font-semibold uppercase tracking-wider text-gray-600">
+            Keterangan
+          </th>
+          <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-600">
+            Jumlah
+          </th>
+          <th class="px-4 py-3 text-right text-xs font-semibold uppercase tracking-wider text-gray-600">
+            Aksi
+          </th>
+        </tr>
+      </thead>
 
-          <tbody class="divide-y divide-gray-200">
-            <tr v-for="item in pengajuanList" :key="item.id" class="hover:bg-gray-50/70">
-              <td class="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
-                {{
-                  activePeriodStart || activePeriodEnd
-                    ? formatPeriodRange(activePeriodStart, activePeriodEnd)
-                    : formatDate(item.tanggal)
-                }}
-              </td>
-              <td class="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
-                {{ item.keperluan }}
-              </td>
-              <td class="px-4 py-3 text-sm text-gray-700">
-                {{ item.keterangan || "-" }}
-              </td>
-              <td class="px-4 py-3 text-sm text-right font-medium text-gray-900 tabular-nums whitespace-nowrap">
-                {{ formatRupiah(item.jumlah) }}
-              </td>
-              <td class="px-4 py-3 text-sm text-right whitespace-nowrap">
-                <button
-                  type="button"
-                  class="px-3 py-1.5 rounded-lg text-xs font-medium bg-red-600 text-white hover:bg-red-700 transition"
-                  @click="deletePengajuan(item)"
-                >
-                  Delete
-                </button>
-              </td>
-            </tr>
+      <tbody class="divide-y divide-gray-200">
+        <tr v-for="item in pengajuanList" :key="item.id" class="hover:bg-gray-50/70">
+          <td class="px-4 py-3 text-sm text-gray-700 whitespace-nowrap">
+            {{ item.keperluan }}
+          </td>
+          <td class="px-4 py-3 text-sm text-gray-700">
+            {{ item.keterangan || "-" }}
+          </td>
+          <td class="px-4 py-3 text-sm text-right font-medium text-gray-900 tabular-nums whitespace-nowrap">
+            {{ formatRupiah(item.jumlah) }}
+          </td>
+          <td class="px-4 py-3 text-sm text-right whitespace-nowrap">
+            <button
+              type="button"
+              class="px-3 py-1.5 rounded-lg text-xs font-medium bg-red-600 text-white hover:bg-red-700 transition"
+              @click="deletePengajuan(item)"
+            >
+              Delete
+            </button>
+          </td>
+        </tr>
 
-            <tr v-if="pengajuanList.length === 0">
-              <td colspan="5" class="px-4 py-6 text-center text-sm text-gray-400">
-                Belum ada data pengajuan pada periode ini
-              </td>
-            </tr>
-          </tbody>
+        <tr v-if="pengajuanList.length === 0">
+          <td colspan="4" class="px-4 py-6 text-center text-sm text-gray-400">
+            Belum ada data pengajuan pada periode ini
+          </td>
+        </tr>
+      </tbody>
 
-          <tfoot v-if="pengajuanList.length > 0" class="bg-gray-50 border-t border-gray-200">
-            <tr>
-              <td colspan="3" class="px-4 py-3 text-sm font-semibold text-gray-700 text-right">
-                Total Pengajuan
-              </td>
-              <td class="px-4 py-3 text-sm font-bold text-gray-900 text-right tabular-nums">
-                {{ formatRupiah(totalPengajuan) }}
-              </td>
-              <td />
-            </tr>
-          </tfoot>
-        </table>
-      </div>
-    </div>
+      <tfoot v-if="pengajuanList.length > 0" class="bg-gray-50 border-t border-gray-200">
+        <tr>
+          <td colspan="2" class="px-4 py-3 text-sm font-semibold text-gray-700 text-right">
+            Total Pengajuan
+          </td>
+          <td class="px-4 py-3 text-sm font-bold text-gray-900 text-right tabular-nums">
+            {{ formatRupiah(totalPengajuan) }}
+          </td>
+          <td />
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+
   </div>
 </template>

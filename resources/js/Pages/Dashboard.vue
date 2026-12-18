@@ -33,39 +33,46 @@ function applyFilter() {
 }
 
 function exportXls() {
-  const params = new URLSearchParams({
-    month: String(filter.value.month),
-    year: String(filter.value.year),
-    q: filter.value.q || '',
-    status: filter.value.status || '',
-  })
+  const params = new URLSearchParams()
+  params.set('month', String(filter.value.month || now.getMonth() + 1))
+  params.set('year', String(filter.value.year || now.getFullYear()))
+
+  if (filter.value.q?.trim()) params.set('q', filter.value.q.trim())
+  if (filter.value.status) params.set('status', filter.value.status)
+
   window.location.href = `/dashboard/export-xls?${params.toString()}`
 }
+
 
 function logout() {
   router.post('/logout')
 }
 
 async function excludeBill(bill) {
-  if (!confirm(`Hapus ${bill?.student?.name || 'siswa'} dari tabel tagihan bulan ini?`)) return
+  const studentName = bill?.student?.name || 'siswa'
+  if (!confirm(`Nonaktifkan ${studentName} dari seluruh daftar tagihan (termasuk bulan berikutnya)?`)) return
 
   try {
-    if (bill.id) {
-      await axios.delete(`/bills/${bill.id}`)
-    } else {
-      const studentId = bill.student_id || bill.student?.id
-      const month = bill.month || props.filter?.month
-      const year = bill.year || props.filter?.year
+    const studentId = bill?.student_id || bill?.student?.id
+    const month = bill?.month || props.filter?.month
+    const year = bill?.year || props.filter?.year
 
+    if (bill?.id) {
+      await axios.delete(`/bills/${bill.id}`, {
+        data: { student_id: studentId },
+      })
+    } else {
       await axios.delete('/bills/exclude-virtual', {
         data: { student_id: studentId, month, year },
       })
     }
+
     applyFilter()
   } catch (e) {
-    alert(e.response?.data?.message || 'Gagal hapus dari tabel tagihan')
+    alert(e.response?.data?.message || 'Gagal menonaktifkan siswa')
   }
 }
+
 
 /* =========================
 STATE
