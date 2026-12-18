@@ -26,11 +26,43 @@ const filter = ref({
   status: props.filter?.status ?? '',
 })
 
+let searchTimer = null
+
+// function applyFilter() {
+//   router.get('/dashboard', filter.value, {
+//     preserveState: true,
+//   })
+// }
 function applyFilter() {
-  router.get('/dashboard', filter.value, {
-    preserveState: true,
-  })
+  router.get(
+    window.location.pathname,
+    {
+      ...props.filters,
+      q: filter.value.q.trim() || undefined,
+    },
+    {
+      preserveState: true,
+      preserveScroll: true,
+      replace: true,
+    }
+  )
 }
+
+function onInputSearch() {
+  clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    applyFilter()
+  }, 300)
+}
+
+watch(
+  () => props.filters?.q,
+  (val) => {
+    if (val !== undefined && val !== filter.value.q) {
+      filter.value.q = val ?? ''
+    }
+  }
+)
 
 function exportXls() {
   const params = new URLSearchParams()
@@ -962,11 +994,12 @@ const uniqueBills = computed(() => {
         </div>
 
         <input
-          v-model="filter.q"
-          @keyup.enter="applyFilter"
-          type="text"
-          placeholder="Cari nama..."
-          class="border px-3 py-2 rounded w-full"
+            v-model="filter.q"
+            @input="onInputSearch"
+            @keyup.enter="applyFilter"
+            type="text"
+            placeholder="Cari nama..."
+            class="border px-3 py-2 rounded w-full"
         />
 
         <div class="flex items-center gap-2">
